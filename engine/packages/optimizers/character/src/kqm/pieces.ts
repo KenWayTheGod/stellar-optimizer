@@ -117,15 +117,14 @@ export function kqmRollCaps(
   mains: KqmMains,
   standard?: KqmStandard
 ): Record<SubstatKey, number> {
-  const all = slotMains(mains)
   const tier = kqmTier(standard)
   const perPiece = tier ? tier.pieceRolls - 3 : KQM_PIECE_CAP
-  return Object.fromEntries(
-    allSubstatKeys.map((k) => [
-      k,
-      (5 - all.filter((s) => s === k).length) * perPiece,
-    ])
-  ) as Record<SubstatKey, number>
+  const caps = {} as Record<SubstatKey, number>
+  for (const key of allSubstatKeys) caps[key] = 5 * perPiece
+  for (const key of slotMains(mains)) {
+    if (key in caps) caps[key as SubstatKey] -= perPiece
+  }
+  return caps
 }
 
 export function cappedRolls(

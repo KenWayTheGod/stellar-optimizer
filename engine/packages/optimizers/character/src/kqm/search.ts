@@ -1,4 +1,6 @@
 import type { SubstatKey } from '@genshin-optimizer/gi/consts'
+import { solveKqmsExact } from './exactKqms.js'
+import { finishScreen, kqmsAllocator, screenRolls } from './kqmsAllocator.js'
 import type {
   KqmMains,
   KqmMainValues,
@@ -9,6 +11,7 @@ import type {
 import { kqmRarity } from './pieces.js'
 import type { KqmProblem, KqmScore } from './problem.js'
 import { betterScore, compareScores, DEFICIT_TOL } from './problem.js'
+import type { PlacedRolls } from './rolls.js'
 import { placeRolls, placeRollsWithCutoff } from './rolls.js'
 import { kqmTier, MAINS_SEARCHED } from './standards.js'
 
@@ -77,8 +80,13 @@ export function searchSet(
 ): KqmSetSearch | undefined {
   const choices = distinctMains(problem, mains)
   const limit = mainsSearched ?? (exact ? choices.length : MAINS_SEARCHED)
-  const fourStar =
-    exact && limit >= choices.length && kqmRarity(sets, mainValues).four >= 4
+  const four = kqmRarity(sets, mainValues).four
+  const fourStar = exact && limit >= choices.length && four >= 4
+  // Four-star sets can choose a different off-piece during refinement.
+  const allocate =
+    four < 4 && !kqmTier(problem.standard)
+      ? kqmsAllocator(problem, sets, mainValues)
+      : undefined
   const screenScore = (m: KqmMains): KqmScore => {
     if (fourStar && !m.off) {
       const repOff = m.sands === 'enerRech_' ? 'sands' : 'circlet'
@@ -102,10 +110,10 @@ export function searchSet(
   }
   const kept = choices
     // Allocate the roll budget before screening: an ATK sands can satisfy ER via substats.
-    .map((m) => ({
-      mains: m,
-      score: screenScore(m),
-    }))
+    .map((mains) => {
+      const screen = allocate && screenRolls(allocate(mains))
+      return { mains, screen, score: screen?.score ?? screenScore(mains) }
+    })
     .sort((a, b) => compareScores(a.score, b.score))
     .slice(0, limit)
   let best: KqmSetSearch | undefined
@@ -113,20 +121,24 @@ export function searchSet(
   const markInexact = () => {
     inexact = true
   }
-  for (const { mains: m, score: quickScore } of kept) {
+  for (const { mains: m, score: quickScore, screen } of kept) {
     // (with four 4★ pieces, its main stats come back with the 5★ off-piece's slot)
     // (none: main stats no layout of Custom's set wanted rolls fits, or none better in `exact`)
-    const found = placeRollsWithCutoff(
-      problem,
-      sets,
-      m,
-      mainValues,
-      true,
-      exact,
-      exact ? best?.score : undefined,
-      exact ? quickScore : undefined,
-      exact ? markInexact : undefined
-    )
+    const found: PlacedRolls | undefined = screen
+      ? exact
+        ? solveKqmsExact(screen.plan, sets, mainValues, best?.score, screen)
+        : finishScreen(screen, true)
+      : placeRollsWithCutoff(
+          problem,
+          sets,
+          m,
+          mainValues,
+          true,
+          exact,
+          exact ? best?.score : undefined,
+          exact ? quickScore : undefined,
+          exact ? markInexact : undefined
+        )
     if (!found) continue
     if (found.inexact) inexact = true
     const { rolls, score, mains: placed, layout } = found

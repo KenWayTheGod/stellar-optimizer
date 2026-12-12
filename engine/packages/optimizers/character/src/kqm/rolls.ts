@@ -2,6 +2,7 @@ import type { SubstatKey } from '@genshin-optimizer/gi/consts'
 import { allSubstatKeys } from '@genshin-optimizer/gi/consts'
 import { solveKqmsExact } from './exactKqms.js'
 import { solveTierExact } from './exactTier.js'
+import { finishScreen, kqmsAllocator, screenRolls } from './kqmsAllocator.js'
 import { ownLayout, packOwnRolls } from './ownRolls.js'
 import type {
   KqmMains,
@@ -10,23 +11,12 @@ import type {
   KqmRolls,
   KqmSets,
 } from './pieces.js'
-import {
-  kqmRarity,
-  kqmRollCaps,
-  kqmStatValues,
-  OFF_SLOTS,
-  slotMains,
-} from './pieces.js'
+import { kqmRarity, kqmStatValues, OFF_SLOTS, slotMains } from './pieces.js'
 import type { KqmProblem, KqmScore } from './problem.js'
 import { betterScore, compareScores, DEFICIT_TOL, scoreAt } from './problem.js'
 import { refineRollVector, refineTierCrossPiece } from './refineRolls.js'
 import type { KqmStandard, KqmTier } from './standards.js'
-import {
-  KQM_SUBSTAT_ROLLS,
-  kqmRollValue,
-  kqmStandardId,
-  kqmTier,
-} from './standards.js'
+import { kqmRollValue, kqmStandardId, kqmTier } from './standards.js'
 import {
   createTierPacker,
   isUniformPieces,
@@ -198,76 +188,10 @@ export function placeRollsWithCutoff(
       () => undefined
     )
   }
-  if (exact) return solveKqmsExact(problem, sets, given, mainValues, cutoff)
-
-  const mains = given
-  const budget = rarity.rolls
-  const subRoll = (key: SubstatKey) => KQM_SUBSTAT_ROLLS[key] * rarity.subScale
-  const caps = kqmRollCaps(mains)
-  const subs = allSubstatKeys.filter(
-    (k) => caps[k] > 0 && problem.scales.has(k)
-  )
-  const baseStats = problem.statsOf(
-    kqmStatValues({ sets, mains, rolls: {} }, mainValues)
-  )
-  const stats = new Float64Array(baseStats)
-  const col = subs.map((k) => problem.columnOf(k))
-  const step = subs.map((k) => subRoll(k))
-  const cap = subs.map((k) => caps[k])
-  const counts = new Int32Array(subs.length)
-  let score = scoreAt(problem, stats)
-
-  const setSub = (idx: number, n: number) => {
-    counts[idx] = n
-    const c = col[idx]
-    if (c >= 0) stats[c] = baseStats[c] + n * step[idx]
-  }
-  for (let i = 0; i < budget; i++) {
-    let best = -1
-    let bestScore: KqmScore | undefined
-    for (let k = 0; k < subs.length; k++) {
-      if (counts[k] >= cap[k]) continue
-      setSub(k, counts[k] + 1)
-      const s = scoreAt(problem, stats)
-      setSub(k, counts[k] - 1)
-      if (!bestScore || betterScore(s, bestScore)) (best = k), (bestScore = s)
-    }
-    if (best < 0 || !bestScore) break
-    setSub(best, counts[best] + 1)
-    score = bestScore
-  }
-  if (refine && subs.length > 1) {
-    score = refineRollVector(
-      problem,
-      baseStats,
-      stats,
-      counts,
-      col,
-      step,
-      cap,
-      () => true,
-      score
-    )
-  }
-  const rolls: KqmRolls = {}
-  subs.forEach((k, i) => {
-    if (counts[i] > 0) rolls[k] = counts[i]
-  })
-  // KQMS requires all the distributed rolls, including harmless filler when useful stats cap out.
-  let remaining =
-    budget - Object.values(rolls).reduce((sum, n) => sum + (n ?? 0), 0)
-  for (const key of allSubstatKeys) {
-    if (!remaining) break
-    const count = Math.min(remaining, caps[key] - (rolls[key] ?? 0))
-    if (count > 0) {
-      rolls[key] = (rolls[key] ?? 0) + count
-      const c = problem.columnOf(key)
-      if (c >= 0) stats[c] += count * subRoll(key)
-      remaining -= count
-    }
-  }
-  score = scoreAt(problem, stats)
-  return { rolls, score, mains }
+  const plan = kqmsAllocator(problem, sets, mainValues)(given)
+  return exact
+    ? solveKqmsExact(plan, sets, mainValues, cutoff)
+    : finishScreen(screenRolls(plan), refine)
 }
 
 /** Custom's own rolls laid on pieces, per standard, main stats and 4★ pieces (none: no room) */

@@ -9,12 +9,12 @@ import {
   NEG_INF,
   tightenSimplex,
 } from './exactShared.js'
+import type { Allocation, ScreenedRolls } from './kqmsAllocator.js'
+import { refineScreen, screenRolls } from './kqmsAllocator.js'
 import type { KqmMains, KqmMainValues, KqmRolls, KqmSets } from './pieces.js'
-import { kqmRarity, kqmRollCaps, kqmStatValues } from './pieces.js'
-import type { KqmProblem, KqmScore } from './problem.js'
+import { kqmStatValues } from './pieces.js'
+import type { KqmScore } from './problem.js'
 import { betterScore, DEFICIT_TOL, scoreAt } from './problem.js'
-import { refineRollVector } from './refineRolls.js'
-import { KQM_SUBSTAT_ROLLS } from './standards.js'
 import { SUBSTAT_INDEX } from './tierPacking.js'
 
 const CR_IDX = SUBSTAT_INDEX.critRate_
@@ -29,31 +29,23 @@ const ER_BIT = 1 << ER_IDX
  * If `cutoff` is supplied and no feasible allocation can beat `cutoff`, returns `undefined`.
  */
 export function solveKqmsExact(
-  problem: KqmProblem,
+  plan: Allocation,
   sets: KqmSets,
-  mains: KqmMains,
   mainValues: KqmMainValues,
-  cutoff?: KqmScore
+  cutoff?: KqmScore,
+  screened?: ScreenedRolls
 ): { rolls: KqmRolls; score: KqmScore; mains: KqmMains } | undefined {
-  const rarity = kqmRarity(sets, mainValues)
-  const budget = rarity.rolls
-  const rollVals = allSubstatKeys.map(
-    (k) => KQM_SUBSTAT_ROLLS[k] * rarity.subScale
-  )
-  const caps = kqmRollCaps(mains)
-  const baseStats = problem.statsOf(
-    kqmStatValues({ sets, mains, rolls: {} }, mainValues)
-  )
+  const {
+    problem,
+    mains,
+    budget,
+    rollVals,
+    caps,
+    baseStats,
+    keys: allActive,
+  } = plan
   const dag = problem.dag?.()
   const analysis = dag ? analyzeKqmFormula(dag, baseStats, rollVals) : undefined
-
-  const allActive = allSubstatKeys.filter(
-    (k) => caps[k] > 0 && problem.scales.has(k)
-  )
-  const mAll = allActive.length
-  const colAll = allActive.map((k) => problem.columnOf(k))
-  const stepAll = allActive.map((k) => rollVals[SUBSTAT_INDEX[k]])
-  const capAll = allActive.map((k) => caps[k])
 
   const nonMonoMask = analysis
     ? analysis.nonMonoMask
@@ -198,49 +190,13 @@ export function solveKqmsExact(
   let hasOwnBest = false
   const bestRolls = new Int32Array(allSubstatKeys.length)
   if (!cutoff || cutoff.deficit > DEFICIT_TOL || canBranchKqms) {
-    const warmCounts = new Int32Array(mAll)
-    const stats = new Float64Array(baseStats)
-    let warmScore = scoreAt(problem, stats)
-    for (let i = 0; i < budget; i++) {
-      let best = -1
-      let bestS: KqmScore | undefined
-      for (let k = 0; k < mAll; k++) {
-        if (warmCounts[k] >= capAll[k]) continue
-        warmCounts[k]++
-        if (colAll[k] >= 0)
-          stats[colAll[k]] = baseStats[colAll[k]] + warmCounts[k] * stepAll[k]
-        const s = scoreAt(problem, stats)
-        warmCounts[k]--
-        if (colAll[k] >= 0)
-          stats[colAll[k]] = baseStats[colAll[k]] + warmCounts[k] * stepAll[k]
-        if (!bestS || betterScore(s, bestS)) (best = k), (bestS = s)
-      }
-      if (best < 0 || !bestS) break
-      warmCounts[best]++
-      if (colAll[best] >= 0)
-        stats[colAll[best]] =
-          baseStats[colAll[best]] + warmCounts[best] * stepAll[best]
-      warmScore = bestS
-    }
-    const warmTotal = warmCounts.reduce((a, x) => a + x, 0)
-    if (warmTotal === budget && mAll > 1) {
-      warmScore = refineRollVector(
-        problem,
-        baseStats,
-        stats,
-        warmCounts,
-        colAll,
-        stepAll,
-        capAll,
-        () => true,
-        warmScore
-      )
-    }
+    const warm = screened ?? screenRolls(plan)
+    const warmScore = warm.remaining ? warm.score : refineScreen(warm)
     if (!cutoff || betterScore(warmScore, cutoff)) {
       incumbent = warmScore
       hasOwnBest = true
-      for (let k = 0; k < mAll; k++)
-        bestRolls[SUBSTAT_INDEX[allActive[k]]] = warmCounts[k]
+      for (let k = 0; k < allActive.length; k++)
+        bestRolls[SUBSTAT_INDEX[allActive[k]]] = warm.counts[k]
     }
   }
   const recordSolution = (outerVals: Int32Array, rCr: number, rCd: number) => {

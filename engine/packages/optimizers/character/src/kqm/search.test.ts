@@ -13,7 +13,9 @@ import {
 } from '@genshin-optimizer/gi/wr'
 import { describe, expect, it } from 'vitest'
 import { splitFormulas } from './formulas.js'
+import { kqmsAllocator } from './kqmsAllocator.js'
 import type { KqmMains, KqmMainValues } from './pieces.js'
+import { kqmStatValues } from './pieces.js'
 import type { KqmProblem } from './problem.js'
 import { kqmProblem, scoreAt, scoreOf } from './problem.js'
 import { placeRolls, UNMADE } from './rolls.js'
@@ -110,6 +112,54 @@ const same = (a: ArrayLike<number>, b: ArrayLike<number>) =>
 describe('KQM problems read their stats from an array', () => {
   const { source, scales } = compiled()
   const spec = { source, nTerms: 2, mins: [1.2], scales }
+
+  it('prepares the same stats as a materialized build for every rarity and off-piece', () => {
+    const problem = kqmProblem(spec)
+    const values = {
+      atk: 311,
+      atk_: 0.466,
+      critRate_: 0.311,
+      fourStarSets: ['Instructor'],
+      fourStarMains: { atk: 232, atk_: 0.348, critRate_: 0.232 },
+    }
+    for (const sets of [
+      { GildedDreams: 4 },
+      { GildedDreams: 2, Instructor: 2 },
+      { Instructor: 4 },
+    ]) {
+      const prepare = kqmsAllocator(problem, sets, values)
+      for (const off of ['sands', 'goblet', 'circlet'] as const) {
+        const mains: KqmMains = {
+          sands: 'atk_',
+          goblet: 'atk_',
+          circlet: 'critRate_',
+          off,
+        }
+        const stats = kqmStatValues({ sets, mains, rolls: {} }, values)
+        expect(prepare(mains).baseStats).toEqual(problem.statsOf(stats))
+      }
+    }
+  })
+
+  it('reuses a single greedy allocation and fills the unused rolls', () => {
+    const problem = kqmProblem({
+      source: 'const a=(b[0].values["atk_"] ?? 0);return [a]',
+      scales: ['atk_'],
+      nTerms: 1,
+      mins: [],
+    })
+    let evaluations = 0
+    const evaluate = problem.valuesAt
+    problem.valuesAt = (stats) => {
+      evaluations++
+      return evaluate(stats)
+    }
+    const mains: KqmMains = { sands: 'atk_', goblet: 'atk_', circlet: 'atk_' }
+    const winner = searchSet(problem, {}, [mains], { atk_: 0.466 })!
+    expect(winner.rolls.atk_).toBe(4)
+    expect(Object.values(winner.rolls).reduce((a, b) => a + b, 0)).toBe(20)
+    expect(evaluations).toBe(4)
+  })
 
   it('with the same values as the stats read by name, whole or in parts', () => {
     const ref = byName(source)
