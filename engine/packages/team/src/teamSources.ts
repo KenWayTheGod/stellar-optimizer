@@ -222,7 +222,9 @@ export function sharedSource(
                 uiDataForTeam(
                   { [active]: teamData[active], ...teamData },
                   gender,
-                  active
+                  active,
+                  {},
+                  true
                 ),
                 dyn
               )

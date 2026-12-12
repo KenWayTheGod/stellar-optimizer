@@ -261,17 +261,23 @@ export function mergeData(data: Data[]): Data {
       const result: NumNode | StrNode = { operation: accu, operands: data }
       return result
     } else {
-      return Object.fromEntries(
-        [...new Set(data.flatMap((x) => Object.keys(x) as string[]))].map(
-          (key) => [
-            key,
-            internal(
-              data.map((x) => x[key]).filter((x) => x),
-              [...path, key]
-            ),
-          ]
-        )
-      )
+      // Group sparse contributions once instead of rescanning all sheets for every stat.
+      const groups = new Map<string, unknown[]>()
+      for (const sheet of data) {
+        for (const key of Object.keys(sheet)) {
+          const values = groups.get(key)
+          const value = sheet[key]
+          if (!values) groups.set(key, value ? [value] : [])
+          else if (value) values.push(value)
+        }
+      }
+      const merged: [string, unknown][] = []
+      for (const [key, values] of groups)
+        merged.push([
+          key,
+          values.length <= 1 ? values[0] : internal(values, [...path, key]),
+        ])
+      return Object.fromEntries(merged)
     }
   }
   return data.length ? internal(data, []) : {}

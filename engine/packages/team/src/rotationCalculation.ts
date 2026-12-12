@@ -39,7 +39,13 @@ export function rotationCalculation(
     else {
       const team = getTeamDataWith(database, teamId, { ...overrides, states })
       data = team?.[onField]
-        ? uiDataForTeam({ [onField]: team[onField], ...team }, gender, onField)
+        ? uiDataForTeam(
+            { [onField]: team[onField], ...team },
+            gender,
+            onField,
+            {},
+            true
+          )
         : undefined
       if (teams.size >= TEAMS_KEPT) teams.delete(teams.keys().next().value!)
     }

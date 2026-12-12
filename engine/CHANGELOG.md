@@ -3,6 +3,7 @@
 Newest first. One line per change: `- <local time with offset> · <commit> · <scope>: <summary>`.
 See AGENTS.md for the rules.
 
+- 2026-12-12 00:35 -05:00 · pending · calc: Bind rotation stats lazily and merge sparse team data in one pass.
 - 2026-12-11 23:18 +05:30 · 03882b55 · calc: Stellar Swirl's Anemo part reads `stellarswirlAnemo_critDMG_` (new stat): team buffs are worked out without the hit's element, and Shenhe C2's and Escoffier C1's game modifiers list StarSwirlWindDamage beside Cryo; team/src/tests/kits/cryo.test.ts
 - 2026-12-11 23:18 +05:30 · 03882b55 · formulas: Shenhe C2 and Escoffier C1 also give their CRIT DMG to Stellar Swirl's Anemo part (`stellarswirlAnemo_critDMG_`, game files' UNIQUE_Shenhe_Shadow_CritHurtUp and Escoffier's C1 list StarSwirlWindDamage), shown under each; team/src/tests/kits/cryo.test.ts
 - 2026-12-11 23:18 +05:30 · 551de0f5 · sim: Chongyun's and Heizou's high plunge after Xianyun's airborne jump started at its low-plunge cancel (4 frames); it now starts at 8, as Diluc's (`airbornePlunge`, kqmsim template stam.go); sim/src/tests/kits/cryo.test.ts

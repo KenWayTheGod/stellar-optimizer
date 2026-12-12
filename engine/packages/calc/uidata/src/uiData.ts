@@ -536,15 +536,35 @@ export function markPartyWide<T extends object>(
   return data
 }
 
+// Rotation folding reads only a few target paths. Each bound node must keep its identity.
+function lazyTarget(tree: object, own: Data, source: Info['source']): object {
+  const cache = new Map<string, object>()
+  return new Proxy(tree, {
+    get(branch, key) {
+      if (
+        typeof key !== 'string' ||
+        !Object.getOwnPropertyDescriptor(branch, key)
+      )
+        return Reflect.get(branch, key)
+      const cached = cache.get(key)
+      if (cached) return cached
+      const child = Reflect.get(branch, key) as ReadNode<number>
+      const bound = child.operation
+        ? resetData(child, own, { ...child.info, source, asConst: true })
+        : lazyTarget(child, own, source)
+      cache.set(key, bound)
+      return bound
+    },
+  })
+}
+
 export function uiDataForTeam(
   teamData: Partial<Record<CharacterKey, Data[]>>,
   gender: GenderKey,
   activeCharKey: CharacterKey,
-  selection: Record<string, CharacterKey> = {}
+  selection: Record<string, CharacterKey> = {},
+  lazyTargets = false
 ): Partial<Record<CharacterKey, { target: UIData }>> {
-  // May the goddess of wisdom bless any and all souls courageous
-  // enough to attempt for the understanding of this abomination.
-
   const found = (x: any) => x === true
   const isNode = (x: any) => x?.operation
   const asConst = true
@@ -554,7 +574,12 @@ export function uiDataForTeam(
     key.includes('Traveler') ? key + gender : key
   )
   const own = keys.map((_): Data => ({}))
-  const target = keys.map((_) => ({ target: {} }) as Data)
+  const target = keys.map(
+    (_, i) =>
+      ({
+        target: lazyTargets ? lazyTarget(input, own[i], sources[i]) : {},
+      }) as Data
+  )
   const buff = keys.map((_) => keys.map((_): Data => ({})))
   // own[i]:[X: input] = <pre-buffed X calc for member i>
   // own[i]:[teamBuff][X: input] = <X buff calc from member i>
@@ -564,12 +589,13 @@ export function uiDataForTeam(
   // totalBuff[i]:[X: input] = mergeData(...buff[i]) = <total buff to member i>
   // mergedData(...own[i], totalBuff[i])[X: input] = <total calc of X for member i>
 
-  crawlObject(input, [], isNode, (r: ReadNode<number>, path) =>
-    target.forEach(({ target }: any, to) => {
-      const info: Info = { ...r.info, source: sources[to], asConst }
-      layeredAssignment(target, path, resetData(r, own[to], info))
-    })
-  )
+  if (!lazyTargets)
+    crawlObject(input, [], isNode, (r: ReadNode<number>, path) =>
+      target.forEach(({ target }: any, to) => {
+        const info: Info = { ...r.info, source: sources[to], asConst }
+        layeredAssignment(target, path, resetData(r, own[to], info))
+      })
+    )
   Object.values(teamData).forEach((srcData, from) => {
     const buffed = {} // all entries in `srcData[i].teamBuff.*`
     // the entries only party-wide data gives (resonance, reactions): labelled as theirs
