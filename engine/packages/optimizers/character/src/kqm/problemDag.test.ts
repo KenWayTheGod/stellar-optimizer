@@ -3,6 +3,8 @@ import { precomputeSource } from '@genshin-optimizer/gi/wr'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { kqmFormulaIR } from './formulaIR.js'
 import { kqmProblem, scoreAt } from './problem.js'
+import { placeRolls } from './rolls.js'
+import { searchSet } from './search.js'
 
 /** problem.js loaded anew with parseFormulaDag spied on (other files may have loaded it already) */
 async function withSpiedParse() {
@@ -33,6 +35,76 @@ describe('a KQM problem', () => {
     type: 'number',
     path: ['artifact', key],
     operands: [],
+  })
+
+  it('screens sets on one scorer with the same greedy score as JS placement', () => {
+    const graph = kqmFormulaIR([
+      { operation: 'mul', operands: [read('critRate_'), read('critDMG_')] },
+      read('atk_'),
+      read('Instructor'),
+      read('enerRech_'),
+    ])
+    const input = {
+      graph,
+      scales: graph.columns,
+      nTerms: 3,
+      mins: [0.31],
+      standard: 'good' as const,
+    }
+    const wasm = kqmProblem(input)
+    const js = kqmProblem(input, false, 'javascript')
+    const mains = {
+      sands: 'atk_',
+      goblet: 'pyro_dmg_',
+      circlet: 'critRate_',
+    } as const
+    const values = {
+      fourStarSets: ['Instructor'],
+      atk_: 0.466,
+      critRate_: 0.311,
+    }
+    expect(js.screenTier).toBeUndefined()
+    for (const sets of [{}, { Instructor: 2 }, {}]) {
+      expect(wasm.screenTier?.(sets, mains, values)).toEqual(
+        placeRolls(js, sets, mains, values, false).score
+      )
+      expect(wasm.run({ atk_: 1 })).toEqual(js.run({ atk_: 1 }))
+    }
+    const top = kqmProblem({ ...input, standard: 'top' })
+    expect(top.screenTier?.({}, mains, values)).toBeUndefined()
+  })
+
+  it('matches the exact JS tier layout on the shared Wasm scorer', () => {
+    const graph = kqmFormulaIR([
+      { operation: 'mul', operands: [read('critRate_'), read('critDMG_')] },
+      read('critRate_'),
+      read('atk_'),
+      read('eleMas'),
+      read('enerRech_'),
+    ])
+    const problem = kqmProblem({
+      graph,
+      scales: graph.columns,
+      nTerms: 4,
+      mins: [0.31],
+      standard: 'great',
+    })
+    const mains = [
+      { sands: 'atk_', goblet: 'pyro_dmg_', circlet: 'critRate_' },
+    ] as const
+    const values = { atk_: 0.466, critRate_: 0.311 }
+    const reference = searchSet(
+      { ...problem, uniformTier: undefined },
+      {},
+      mains,
+      values,
+      1,
+      true
+    )
+    const kernel = vi.spyOn(problem, 'uniformTier')
+    expect(searchSet(problem, {}, mains, values, 1, true)).toEqual(reference)
+    expect(reference?.layout).toBeDefined()
+    expect(kernel).toHaveBeenCalledOnce()
   })
 
   it('matches the original JS outputs, score and analysis across Wasm branches', () => {

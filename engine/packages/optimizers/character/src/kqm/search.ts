@@ -88,6 +88,10 @@ export function searchSet(
       ? kqmsAllocator(problem, sets, mainValues)
       : undefined
   const screenScore = (m: KqmMains): KqmScore => {
+    if (four < 4) {
+      const score = problem.screenTier?.(sets, m, mainValues)
+      if (score) return score
+    }
     if (fourStar && !m.off) {
       const repOff = m.sands === 'enerRech_' ? 'sands' : 'circlet'
       const s = placeRolls(

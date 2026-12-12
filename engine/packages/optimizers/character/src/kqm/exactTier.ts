@@ -556,6 +556,21 @@ function solveNonSpillTierExact(
       else return bestLayout
     }
 
+    // The bound Rust kernel handles only the fixed-line, five-star
+    // monotone CR/CD traversal. Keep the same layout witness on both paths.
+    if (
+      uniformCtx &&
+      scaleHi === 1 &&
+      crMono &&
+      critOpt &&
+      !critOpt.concave &&
+      problem.uniformTier
+    ) {
+      return problem.uniformTier(uniformCtx, loR0, hiR0, capsAll)
+        ? allPacker.buildLayout(bestCounts)
+        : bestLayout
+    }
+
     const branch = (
       loR: Int32Array,
       hiR: Int32Array,

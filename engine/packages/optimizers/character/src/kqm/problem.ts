@@ -7,6 +7,7 @@ import { splitFormulas } from './formulas.js'
 import type { KqmStandard } from './standards.js'
 import { kqmStandardOf } from './standards.js'
 import { wasmScore } from './wasmScore.js'
+import type { TierScreen, UniformSearch } from './wasmScreen.js'
 
 /** A compiled problem as it is sent to a worker */
 export interface KqmProblemSpec {
@@ -37,6 +38,8 @@ export interface KqmProblem {
    */
   valuesAt: (stats: Float64Array) => Float64Array
   scoreAt?: (stats: Float64Array) => KqmScore
+  screenTier?: TierScreen
+  uniformTier?: UniformSearch
   /** The stats the formulas read, in the order of `valuesAt`'s array */
   columns: readonly string[]
   /** A stat's place in that array (-1: nothing reads it) */
@@ -169,7 +172,7 @@ export function kqmProblem(
   const scales = new Set(spec.scales)
   const wasm =
     graph && backend === 'auto'
-      ? wasmScore(graph, nTerms, mins)
+      ? wasmScore(graph, nTerms, mins, standard, scales)
       : undefined
   const evaluator: Evaluator =
     wasm ?? javascriptFormulas(spec, inParts, columns, index)
@@ -200,7 +203,11 @@ export function kqmProblem(
     },
     values,
     valuesAt,
-    ...(wasm && { scoreAt: wasm.scoreAt }),
+    ...(wasm && {
+      scoreAt: wasm.scoreAt,
+      screenTier: wasm.screenTier,
+      uniformTier: wasm.uniformTier,
+    }),
     columns,
     columnOf: (key) => index.get(key) ?? -1,
     statsOf: (v) => statsOf(v),

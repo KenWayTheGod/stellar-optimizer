@@ -1,5 +1,7 @@
 import type { KqmFormulaIR } from './formulaIR.js'
 import { operations } from './formulaIR.js'
+import type { KqmStandard } from './standards.js'
+import { screenRuntime } from './wasmScreen.js'
 
 const binaryOp = { add: 0xa0, mul: 0xa2, min: 0xa4, max: 0xa5 }
 
@@ -161,23 +163,30 @@ function compile(ir: KqmFormulaIR, nTerms: number, mins: number[]) {
 export function wasmScore(
   ir: KqmFormulaIR,
   nTerms: number,
-  mins: number[]
+  mins: number[],
+  standard: KqmStandard,
+  scales: ReadonlySet<string>
 ) {
   if (typeof WebAssembly === 'undefined') return
   try {
     const module = compile(ir, nTerms, mins)
     const deficit = Math.max(ir.columns.length, 1)
     const slots = Math.max(deficit + 1, ir.outputs.length)
-    const memory = new WebAssembly.Memory({ initial: Math.ceil(slots / 8192) })
+    const runtime = screenRuntime(ir.columns, slots, standard, scales)
+    const memory =
+      runtime?.memory ??
+      new WebAssembly.Memory({ initial: Math.ceil(slots / 8192) })
     const instance = new WebAssembly.Instance(module, { e: { m: memory } })
     const score = instance.exports['s'] as (
       stats: number,
       deficit: number
     ) => number
-    const buffer = new Float64Array(memory.buffer)
+    const buffer = runtime?.buffer ?? new Float64Array(memory.buffer)
     const ptr = buffer.byteOffset
     const values = buffer.subarray(0, ir.outputs.length)
     return {
+      screenTier: runtime?.bind(score),
+      uniformTier: runtime?.uniformTier,
       scoreAt(stats: Float64Array) {
         buffer.set(stats)
         const total = score(ptr, ptr + deficit * 8)
