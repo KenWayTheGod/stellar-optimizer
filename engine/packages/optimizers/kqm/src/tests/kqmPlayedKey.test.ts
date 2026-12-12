@@ -1,7 +1,7 @@
 import type { KqmPlayed } from '@genshin-optimizer/engine/team'
 import type { TeamOptOpeningEnergy } from '@genshin-optimizer/gi/db'
 import { describe, expect, it, vi } from 'vitest'
-import { kqmBuildThreadsMax } from '../kqmBuildPool'
+import { kqmThreadPlan } from '../kqmBuildPool'
 import { playedKey } from '../kqmRunProblems'
 
 const opening = (cost: number): TeamOptOpeningEnergy => ({
@@ -52,20 +52,26 @@ describe('a play’s key (the work its problems are kept under)', () => {
   })
 })
 
-describe('kqmBuildThreadsMax', () => {
-  it('caps builder workers to stay within Chrome’s shared 4 GB V8 cage', () => {
-    const setNav = (hardwareConcurrency: number, deviceMemory?: number) => {
-      vi.stubGlobal('navigator', { hardwareConcurrency, deviceMemory })
-    }
+describe('kqmThreadPlan', () => {
+  it('shares a budget and keeps Auto memory limits', () => {
     try {
-      setNav(16, 8)
-      expect(kqmBuildThreadsMax()).toBe(4)
-      setNav(16, 4)
-      expect(kqmBuildThreadsMax()).toBe(2)
-      setNav(16, 2)
-      expect(kqmBuildThreadsMax()).toBe(1)
-      setNav(2, 8)
-      expect(kqmBuildThreadsMax()).toBe(1)
+      vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 })
+      expect(kqmThreadPlan({ mode: 'auto' })).toMatchObject({
+        builders: 4,
+        searches: 3,
+      })
+      expect(kqmThreadPlan({ mode: 'performance' })).toMatchObject({
+        builders: 8,
+        searches: 7,
+      })
+      expect(
+        kqmThreadPlan({ mode: 'custom', builders: 10, searches: 12 })
+      ).toMatchObject({ builders: 10, searches: 6 })
+      vi.stubGlobal('navigator', { hardwareConcurrency: 2, deviceMemory: 4 })
+      expect(kqmThreadPlan({ mode: 'auto' })).toMatchObject({
+        builders: 1,
+        searches: 1,
+      })
     } finally {
       vi.unstubAllGlobals()
     }

@@ -4,7 +4,10 @@ import type { GenderKey } from '@genshin-optimizer/gi/consts'
 import type { ArtCharDatabase } from '@genshin-optimizer/gi/db'
 import {
   KqmSearchCancelled,
+  kqmThreadPlan,
   kqmWorkersBusy,
+  releaseKqmWorkers,
+  saveKqmThreads,
   yieldTask,
 } from '@genshin-optimizer/gi/solver'
 import {
@@ -94,50 +97,12 @@ let inlineRunning = false
 /** Unused builders are dropped after this long */
 const IDLE_MS = 30_000
 
-const cores = () => globalThis.navigator?.hardwareConcurrency || 4
-const deviceMemoryGb = () =>
-  (globalThis.navigator as { deviceMemory?: number } | undefined)
-    ?.deviceMemory ?? 8
-/**
- * The most builders one can choose: Chrome shares one 4 GB V8 pointer-compression cage across
- * the page and every dedicated worker (search workers and the replay worker run beside builders),
- * so cap builders at 4 on 8 GB+ devices (2 on 4 GB, 1 below) to prevent renderer OOM crashes.
- */
-export const kqmBuildThreadsMax = () => {
-  const memory = deviceMemoryGb()
-  const cap = memory >= 8 ? 4 : memory >= 4 ? 2 : 1
-  return Math.max(1, Math.min(cores() - 1, cap))
-}
-/**
- * The builders this device gets by default: the searches' workers run beside them, and each
- * builder holds the game data and a database copy (~190 MB at a run's peak), so fewer on a device
- * with less memory (in GB, as the browser rounds it)
- */
-export function kqmBuildThreadsAuto() {
-  const memory = deviceMemoryGb()
-  const most = memory >= 8 ? 4 : memory >= 4 ? 2 : 1
-  return Math.max(1, Math.min(cores() - 2, most))
-}
-const THREADS_KEY = 'kqm_build_threads'
-/** The builders chosen on this device (undefined: `kqmBuildThreadsAuto`) */
-export function kqmBuildThreads(): number | undefined {
-  try {
-    const n = Number(globalThis.localStorage?.getItem(THREADS_KEY))
-    return Number.isInteger(n) && n > 0 ? n : undefined
-  } catch {
-    return undefined
-  }
-}
-/** Chooses the builders on this device (undefined: automatic); the next run uses them */
-export function setKqmBuildThreads(threads: number | undefined) {
-  try {
-    if (threads === undefined) globalThis.localStorage?.removeItem(THREADS_KEY)
-    else globalThis.localStorage?.setItem(THREADS_KEY, String(threads))
-  } catch {
-    // (no storage: automatic)
-  }
-  // (idle ones are replaced at the next run; a run going on keeps its own)
-  if (!queue.length && slots.every((s) => !s.job)) dropBuilders()
+export { kqmThreadPlan }
+
+export function setKqmThreads(choice: Parameters<typeof saveKqmThreads>[0]) {
+  saveKqmThreads(choice)
+  if (!kqmBuildersBusy()) dropBuilders()
+  if (!kqmWorkersBusy()) releaseKqmWorkers()
 }
 // Dev only: workers run the code they were started with, so drop them on hot replacement
 // (this library is typed as CommonJS; the app's bundler and the tests load it as a module)
@@ -147,18 +112,14 @@ export function setKqmBuildThreads(threads: number | undefined) {
 )
 
 function poolSize() {
-  return Math.min(
-    kqmBuildThreadsMax(),
-    kqmBuildThreads() ?? kqmBuildThreadsAuto()
-  )
+  return kqmThreadPlan().builders
 }
-/**
- * Heavy investment evaluations run full rotation replays + KQM optimization inside each worker,
- * so cap concurrent investment workers to stay comfortably inside Chrome's shared 4 GB V8 cage
- * even when KQM build threads are manually raised to 6–8.
- */
+
+// Investment workers each run a full optimization and replay.
 function maxInvestWorkers() {
-  const memory = deviceMemoryGb()
+  const memory =
+    (globalThis.navigator as { deviceMemory?: number } | undefined)
+      ?.deviceMemory ?? 8
   return memory >= 8 ? 4 : memory >= 4 ? 2 : 1
 }
 function investPoolSize() {
@@ -255,7 +216,7 @@ export function kqmProblemBuilder(
           trimIdleBuilders(limit)
           startBuilders(neededBuilders(limit))
         } catch {
-          failed = true
+          buildersBroke()
         }
         if (workersUsable()) dispatch()
         else void runInline()
@@ -304,7 +265,7 @@ export function runInvestmentInPool(
       trimIdleBuilders(limit)
       startBuilders(neededBuilders(limit))
     } catch {
-      failed = true
+      buildersBroke()
     }
     if (workersUsable()) dispatch()
     else void runInline()

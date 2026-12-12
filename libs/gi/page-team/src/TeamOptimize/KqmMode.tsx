@@ -17,9 +17,6 @@ import type {
 import {
   KQM_ER_DEFAULT,
   KQM_TALENT_DEFAULT,
-  kqmBuildThreads,
-  kqmBuildThreadsAuto,
-  kqmBuildThreadsMax,
   kqmConstellation,
   kqmDefaultExcludedWeapons,
   kqmEnergyRequirement,
@@ -32,7 +29,6 @@ import {
   kqmTalentLevel,
   kqmTeamOverrides,
   kqmWeapons,
-  setKqmBuildThreads,
 } from '@genshin-optimizer/engine/optimizers/kqm'
 import type { TeamOptResult } from '@genshin-optimizer/engine/optimizers/team'
 import type {
@@ -134,6 +130,7 @@ import {
   kqmStandardText,
   useKqmCustom,
 } from './KqmStandard'
+import { KqmThreads } from './KqmThreads'
 import { KqmTopTeams } from './KqmTopTeams'
 import {
   kqmAutomaticCalculator,
@@ -863,7 +860,7 @@ export function KqmSettings({
               }
             />
           </Box>
-          <KqmThreads />
+          <KqmThreads disabled={disabled} />
           <Button
             variant="contained"
             disabled={disabled || !canRun || blocked || calculatorDirty}
@@ -2179,54 +2176,6 @@ function ErTag({ er }: { er: { value: number; minimum: number } }) {
 
 function ConstellationPill({ value }: { value: number }) {
   return <ConsBadge value={value} />
-}
-
-/**
- * How many background threads build a run's formulas on this device: automatic (by its memory and
- * cores), or chosen. Kept per device, not with the team.
- */
-function KqmThreads() {
-  const { t } = useTranslation('page_team')
-  const [threads, setThreads] = useState(kqmBuildThreads)
-  const auto = kqmBuildThreadsAuto()
-  const most = kqmBuildThreadsMax()
-  const label = t('teamOpt.kqm.threads', 'Threads')
-  return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-      <FieldLabel
-        tip={t(
-          'teamOpt.kqm.threadsTip',
-          'Background threads that build the team’s formulas during a run. More finish sooner; each uses about 200 MB of memory while a run lasts. Auto picks from this device’s memory and cores.'
-        )}
-      >
-        {label}
-      </FieldLabel>
-      <Select
-        size="small"
-        value={threads === undefined ? 'auto' : String(Math.min(threads, most))}
-        inputProps={{ 'aria-label': label }}
-        onChange={(e) => {
-          const next =
-            e.target.value === 'auto' ? undefined : Number(e.target.value)
-          setKqmBuildThreads(next)
-          setThreads(next)
-        }}
-        sx={{ minWidth: 92, '& .MuiSelect-select': { py: 0.5 } }}
-      >
-        <MenuItem value="auto">
-          {t('teamOpt.kqm.threadsAuto', {
-            defaultValue: 'Auto ({{n}})',
-            n: auto,
-          })}
-        </MenuItem>
-        {Array.from({ length: most }, (_, i) => i + 1).map((n) => (
-          <MenuItem key={n} value={String(n)}>
-            {n}
-          </MenuItem>
-        ))}
-      </Select>
-    </Box>
-  )
 }
 
 /**

@@ -63,3 +63,4 @@ export {
   MAINS_SEARCHED,
   sameKqmStandard,
 } from './standards.js'
+export { kqmThreadPlan, saveKqmThreads } from './threads.js'

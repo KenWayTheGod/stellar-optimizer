@@ -4,6 +4,7 @@ import type { KqmProblem, KqmProblemSpec } from './problem.js'
 import type { KqmSetSearch } from './search.js'
 import { searchSet } from './search.js'
 import { kqmStandardId, kqmStandardOf } from './standards.js'
+import { kqmThreadPlan } from './threads.js'
 
 /*
  * The KQM searches' workers: a set's main stat and roll search (`searchSet`) runs in a pool of
@@ -82,10 +83,7 @@ export function kqmParallelism() {
   return workersUsable() ? poolSize() : 1
 }
 function poolSize() {
-  const cores = globalThis.navigator?.hardwareConcurrency || 4
-  // (the page's own thread builds the problems meanwhile, and is what a run waits on: more
-  // workers add little speed, but each is a whole JavaScript engine, ~150–250 MB at a run's peak)
-  return Math.max(1, Math.min(cores - 1, 3))
+  return kqmThreadPlan().searches
 }
 function workersUsable() {
   return !workersFailed && typeof Worker !== 'undefined'

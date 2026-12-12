@@ -9,6 +9,7 @@ import type { KqmSets } from '@genshin-optimizer/gi/solver'
 import {
   compareScores,
   DEFICIT_TOL,
+  kqmThreadPlan,
   scoreOf,
   yieldTask,
 } from '@genshin-optimizer/gi/solver'
@@ -106,7 +107,7 @@ export function createKqmRunRounds(
     const allowed = weaponsFor(ck, state)
     // Keep a bounded prefetch window ahead of the loop so builder workers stay saturated
     // without queueing dozens of cloned `problemSettings.attacks` payloads in memory at once.
-    const PREFETCH = 8
+    const prefetch = Math.max(8, kqmThreadPlan().builders)
     const problems: Promise<Problem | undefined>[] = []
     const enqueueProblem = (index: number) => {
       if (index >= allowed.length) return
@@ -114,13 +115,13 @@ export function createKqmRunRounds(
       p.catch(() => undefined)
       problems[index] = p
     }
-    for (let k = 0; k < Math.min(PREFETCH, allowed.length); k++)
+    for (let k = 0; k < Math.min(prefetch, allowed.length); k++)
       enqueueProblem(k)
     for (const [i, weapon] of allowed.entries()) {
       await tick()
       report('weapons', i, allowed.length)
       const problem = await problems[i]
-      enqueueProblem(i + PREFETCH)
+      enqueueProblem(i + prefetch)
       if (!problem) continue
       rawScreened.push({ weapon, score: scoreOf(problem, kqmValues(current)) })
       const score = createProblemScreener(
@@ -582,7 +583,7 @@ export function createKqmRunRounds(
         weapons = false
       ) => {
         // Bounded prefetch window ahead of the loop: keeps builders busy without queueing all at once.
-        const PREFETCH = 8
+        const prefetch = Math.max(8, kqmThreadPlan().builders)
         const problems: (Promise<Problem | undefined> | undefined)[] = []
         const enqueueOption = (index: number) => {
           if (index >= found.length) return
@@ -592,19 +593,19 @@ export function createKqmRunRounds(
           p.catch(() => undefined)
           problems[index] = p
         }
-        for (let k = 0; k < Math.min(PREFETCH, found.length); k++)
+        for (let k = 0; k < Math.min(prefetch, found.length); k++)
           enqueueOption(k)
         const options: KqmOption[] = []
         for (const [i, top] of found.entries()) {
           if (top) {
             const own = await problems[i]
-            enqueueOption(i + PREFETCH)
+            enqueueOption(i + prefetch)
             await tick()
             const made = option(top, own)
             if (weapons && i >= compareFrom) made.compare = true
             options.push(made)
           } else {
-            enqueueOption(i + PREFETCH)
+            enqueueOption(i + prefetch)
           }
           if (weapons) await optionDone(WEAPON_OPTION)
         }

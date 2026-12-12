@@ -190,11 +190,14 @@ vi.mock('@genshin-optimizer/engine/optimizers/kqm', () => ({
   kqmTeamOverrides: () => ({}),
   kqmConstellation: (key: string) => (key === 'Bennett' ? 6 : 0),
   KQM_TALENT_DEFAULT: 10,
-  kqmBuildThreads: () => undefined,
+  kqmThreadPlan: () => ({
+    mode: 'auto',
+    builders: 4,
+    searches: 3,
+    capacity: 8,
+  }),
   kqmBuildWorkers: {},
-  kqmBuildThreadsAuto: () => 4,
-  kqmBuildThreadsMax: () => 7,
-  setKqmBuildThreads: () => undefined,
+  setKqmThreads: () => undefined,
   kqmTalentLevel: (kqm?: { talents?: 9 | 10 }) => kqm?.talents ?? 10,
   kqmMemberConstellation: (
     key: string,

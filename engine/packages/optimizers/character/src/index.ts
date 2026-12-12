@@ -83,6 +83,7 @@ export {
   kqmStandardId,
   kqmStandardOf,
   kqmStatValues,
+  kqmThreadPlan,
   kqmTier,
   kqmTierModelOf,
   kqmTierRolls,
@@ -97,6 +98,7 @@ export {
   queueKqmSetTasks,
   releaseKqmWorkers,
   sameKqmStandard,
+  saveKqmThreads,
   scoreAt,
   scoreOf,
   searchSet,
@@ -111,5 +113,4 @@ export {
   exclusionToAllowed,
   filterFeasiblePerm,
 } from './setPerm.js'
-
 export type { OptProblemInput }

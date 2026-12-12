@@ -16,14 +16,12 @@ export {
   kqmValues,
 } from './kqmArtifacts'
 export {
-  kqmBuildThreads,
-  kqmBuildThreadsAuto,
-  kqmBuildThreadsMax,
   kqmBuildWorkers,
   kqmInvestmentConcurrency,
+  kqmThreadPlan,
   releaseKqmBuilders,
   runInvestmentInPool,
-  setKqmBuildThreads,
+  setKqmThreads,
 } from './kqmBuildPool'
 export { backgroundKqmReplay, backgroundTeamReplay } from './kqmReplayClient'
 export { kqmTeamSensitivity } from './kqmSensitivity'
