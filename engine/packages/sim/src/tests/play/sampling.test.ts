@@ -63,6 +63,45 @@ describe('sampled plays (random hits and procs)', () => {
     keep: 'all' as const,
   }
 
+  it('reuses identical reset histories without changing any seeded play', () => {
+    const input = {
+      rotation: parseRotation('Xingqiu E E', [
+        { characterKey: 'Xingqiu', name: 'Xingqiu' },
+      ]),
+      members: ['Xingqiu' as const],
+      elements: { Xingqiu: 'hydro' as const },
+      constellations: {},
+      gear: { Xingqiu: { weapon: 'SacrificialSword' as const, refinement: 5 } },
+      repeats: 1,
+      keep: 'all' as const,
+    }
+    const ordinary = simulateRotationSamples(input, 16, 55)
+    const reused = simulateRotationSamples(
+      { ...input, reuseResetSamples: true },
+      16,
+      55
+    )
+    expect(reused).toEqual(ordinary)
+    const results = reused.samples!.map((s) => s.result)
+    expect(new Set(results).size).toBeLessThan(16)
+    expect(new Set(results.map((r) => r.frames)).size).toBeGreaterThan(1)
+  })
+
+  it('runs every sample independently when a kit draws random values', () => {
+    const input = {
+      ...options,
+      members: [...options.members],
+      gear: { Mona: { weapon: 'SacrificialFragments' as const } },
+    }
+    const reused = simulateRotationSamples(
+      { ...input, reuseResetSamples: true },
+      16,
+      55
+    )
+    expect(reused).toEqual(simulateRotationSamples(input, 16, 55))
+    expect(new Set(reused.samples!.map((s) => s.result)).size).toBe(16)
+  })
+
   it('keeps optional attacks and their reaction history inside independent complete samples', () => {
     const sim = simulateRotationSamples(
       { ...options, members: [...options.members] },

@@ -1,5 +1,6 @@
 import {
   calculateEnergyRecharge,
+  energyMethod,
   isCalcEnergyWeapon,
   isFavonius,
   solverEnergyTargets,
@@ -29,7 +30,7 @@ import { kqmStandardOf, sameKqmStandard } from '@genshin-optimizer/gi/solver'
 import { getWeaponStat } from '@genshin-optimizer/gi/stats'
 import type { Data } from '@genshin-optimizer/gi/wr'
 import type { KqmRunRequest } from './kqm'
-import { buildId, kqmArtData } from './kqmArtifacts'
+import { buildId, kqmArtData, kqmSetsId } from './kqmArtifacts'
 import type { KqmRunSettings } from './kqmRunSettings'
 import {
   ADOPT_PASSES,
@@ -480,13 +481,16 @@ export function createKqmRunProblems(
     state: Partial<Record<CharacterKey, KqmBuild>>,
     settings: TeamOptEnergyCalculator
   ) => {
+    // Only timed traces consume per-hit CRIT chances.
+    if (energyMethod(settings) !== 'timed' || !settings.timeline)
+      return settings
     const holders = favoniusHolders(
       Object.fromEntries(
         Object.entries(state).map(([ck, b]) => [ck, b?.weapon.key])
       )
     )
     const timeline = settings.timeline
-    if (!holders.length || !timeline) return settings
+    if (!holders.length) return settings
     let kept = critKept.get(timeline)
     if (!kept) critKept.set(timeline, (kept = new Map()))
     const key = Object.entries(state)
@@ -601,19 +605,24 @@ export function createKqmRunProblems(
     return found
   }
   /** The team's damage as a function of `ck`'s artifacts, with `weapon` on it, the others as in `state` */
-  // (with a Favonius in the team, the ER filters take the member's own CRIT: its build in `state`)
   const problemKey = (
     ck: CharacterKey,
     weapon: KqmWeapon,
     state: Partial<Record<CharacterKey, KqmBuild>>
   ) => {
-    const own =
-      state[ck] &&
+    const settings = calculator.value
+    const build = state[ck]
+    const usesCrit =
+      settings &&
+      energyMethod(settings) === 'timed' &&
       (isFavonius(weapon.key) ||
         Object.entries(state).some(
           ([k, b]) => k !== ck && isFavonius(b?.weapon.key)
         ))
-        ? `|own=${buildId(state[ck]!)}`
+    // The calculator reads held sets for energy, and artifact stats only for timed Favonius hits.
+    const own =
+      settings && build
+        ? `|own=${usesCrit ? buildId(build) : kqmSetsId(build.sets)}`
         : ''
     return `${ck}|${weapon.key}@${weapon.refinement}|${Object.entries(state)
       .filter(([k]) => k !== ck)

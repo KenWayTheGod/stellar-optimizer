@@ -289,6 +289,7 @@ function prepareWritten({
   withoutBursts,
   startingEmpty,
   timelineOnly,
+  reuseResetSamples,
   sacrificial = true,
   energyWaits,
   energySkills,
@@ -302,6 +303,8 @@ function prepareWritten({
   startingEmpty?: 'first' | 'checks'
   /** Only shown on a timeline: no attacks worked out */
   timelineOnly?: boolean
+  /** The caller reads shared samples without mutating them. */
+  reuseResetSamples?: boolean
   /** Replay with Composed disabled for an ER target that does not rely on resets. */
   sacrificial?: boolean
   /** Bursts waiting for their Energy (`SimulationRequest.energyWaits`, `replayWithEnergy`) */
@@ -472,6 +475,7 @@ function prepareWritten({
     skipOptionalBursts:
       startingEmpty === 'checks' && first ? 'opener' : !!startingEmpty,
     auraTimeline,
+    reuseResetSamples,
     sacrificial,
     ...(energyWaits && { energyWaits }),
     ...(energySkills && { energySkills }),

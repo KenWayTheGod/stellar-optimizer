@@ -1,7 +1,7 @@
 import type { CharacterKey } from '@genshin-optimizer/gi/consts'
 import { kitModels } from './kits'
 import { stratifiedRandoms } from './random'
-import { isSacrificialWeapon } from './sacrificial'
+import { isSacrificialWeapon, sacrificialPassive } from './sacrificial'
 import { simulateRotation } from './simulate'
 import type { SimulationResult } from './simulationTypes'
 import type { KitModel, SimGear } from './types'
@@ -32,7 +32,10 @@ export function rotationSamples(
   return requested === undefined ? need : Math.max(1, Math.min(requested, need))
 }
 
-type RotationSampleOptions = Parameters<typeof simulateRotation>[0]
+type RotationSampleOptions = Parameters<typeof simulateRotation>[0] & {
+  /** Only for pure calculations and callers that treat sample results as immutable. */
+  reuseResetSamples?: boolean
+}
 
 type RotationSample = NonNullable<SimulationResult['samples']>[number]
 
@@ -93,15 +96,72 @@ function* rotationSampleRuns(
     options.members.some((m) => isSacrificialWeapon(options.gear?.[m]?.weapon))
       ? stratifiedRandoms(count, seed ^ 0x6a932e71)
       : []
-  for (const [i, random] of randoms.entries())
-    yield {
-      probability: 1 / count,
-      result: simulateRotation({
-        ...options,
-        random,
-        sacrificialRandom: sacrificialRolls[i],
-      }),
+  const reuse =
+    options.reuseResetSamples && sacrificialRolls.length
+      ? resetSampleCache(options)
+      : undefined
+  for (const [i, random] of randoms.entries()) {
+    const sacrificialRandom = sacrificialRolls[i]
+    const result = reuse
+      ? reuse(random, sacrificialRandom)
+      : simulateRotation({ ...options, random, sacrificialRandom })
+    yield { probability: 1 / count, result }
+  }
+}
+
+interface ResetBranch {
+  success?: ResetBranch
+  failure?: ResetBranch
+  result?: SimulationResult
+}
+
+// KQM reads samples immutably. With one reset chance each draw matters only as success or failure.
+function resetSampleCache(options: RotationSampleOptions) {
+  const chances = new Set(
+    options.members.flatMap((key) => {
+      const gear = options.gear?.[key]
+      return isSacrificialWeapon(gear?.weapon)
+        ? [sacrificialPassive(gear?.refinement).chance]
+        : []
+    })
+  )
+  if (chances.size !== 1 || options.normalStrings || options.auraTrace)
+    return undefined
+  const [chance] = chances
+  const root: ResetBranch = {}
+  return (random: () => number, reset: () => number) => {
+    let branch = root
+    const draws: number[] = []
+    while (!branch.result && (branch.success || branch.failure)) {
+      const draw = reset()
+      draws.push(draw)
+      const next = draw < chance ? branch.success : branch.failure
+      if (!next) break
+      branch = next
     }
+    if (branch.result) return branch.result
+
+    // Replay the inspected prefix on a miss. A kit draw makes this path ineligible for reuse.
+    branch = root
+    let index = 0
+    let deterministic = true
+    const result = simulateRotation({
+      ...options,
+      random: () => {
+        deterministic = false
+        return random()
+      },
+      sacrificialRandom: () => {
+        const draw = draws[index++] ?? reset()
+        const outcome = draw < chance ? 'success' : 'failure'
+        branch[outcome] ??= {}
+        branch = branch[outcome]
+        return draw
+      },
+    })
+    if (deterministic) branch.result = result
+    return result
+  }
 }
 
 /** Samples as one result: the first's play, the samples' average time and waits, all their notes */

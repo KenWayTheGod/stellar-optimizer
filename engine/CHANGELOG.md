@@ -3,7 +3,8 @@
 Newest first. One line per change: `- <local time with offset> · <commit> · <scope>: <summary>`.
 See AGENTS.md for the rules.
 
-- 2026-12-12 00:35 -05:00 · pending · optimizers/kqm: Deduplicate equivalent sets and reserve full set searches for weapon finalists.
+- 2026-12-12 00:35 -05:00 · pending · optimizers/kqm: Reuse identical Sacrificial reset histories and skip unused CRIT work. Combined CPU changes reduced Ayaka/Shenhe median Quick 845 to 625 ms and Full 1230 to 605 ms and Skirk/Furina Full 74.0 to 40.9 s with unchanged damage.
+- 2026-12-12 00:35 -05:00 · 183d3afc · optimizers/kqm: Deduplicate equivalent sets and reserve full set searches for weapon finalists.
 - 2026-12-12 00:35 -05:00 · 9c60a86b · optimizers/character: Share prepared stats and reuse screened roll allocations in Quick and Full searches.
 - 2026-12-12 00:35 -05:00 · d8922da6 · calc: Bind rotation stats lazily and merge sparse team data in one pass.
 - 2026-12-11 23:18 +05:30 · 03882b55 · calc: Stellar Swirl's Anemo part reads `stellarswirlAnemo_critDMG_` (new stat): team buffs are worked out without the hit's element, and Shenhe C2's and Escoffier C1's game modifiers list StarSwirlWindDamage beside Cryo; team/src/tests/kits/cryo.test.ts
