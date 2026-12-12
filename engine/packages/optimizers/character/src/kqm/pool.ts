@@ -19,7 +19,8 @@ export type KqmWorkerCommand =
       /** Its source only the first time the worker gets it */
       problem: Partial<KqmProblemSpec> & { id: string }
       sets: KqmSets
-      mains: KqmMains[]
+      /** Omitted when this worker already has the same main choices. */
+      mains?: KqmMains[]
       mainsSearched?: number
       exact?: boolean
     }
@@ -52,7 +53,8 @@ interface Job {
 interface Slot {
   worker: Worker
   /** The problems the worker has, oldest first (as the worker keeps them) */
-  problems: Set<string>
+  problems: Map<string, KqmMains[]>
+  mainValues?: KqmMainValues
   job?: Job
 }
 
@@ -64,7 +66,6 @@ const POOL_IDLE_MS = 60_000
 const INLINE_SLICE_MS = 24
 
 let slots: Slot[] = []
-let sentValues: KqmMainValues | undefined
 let workersFailed = false
 const queue: Job[] = []
 let nextId = 1
@@ -93,7 +94,6 @@ function workersUsable() {
 function dropWorkers() {
   for (const slot of slots) slot.worker.terminate()
   slots = []
-  sentValues = undefined
 }
 
 /**
@@ -114,30 +114,30 @@ export function kqmWorkersBusy() {
   return queue.length > 0 || slots.some((s) => s.job)
 }
 
-function startWorkers(mainValues: KqmMainValues) {
-  if (slots.length && sentValues === mainValues) return
-  if (!slots.length)
-    for (let i = 0; i < poolSize(); i++) {
-      const slot: Slot = {
-        worker: new Worker(new URL('./worker.ts', import.meta.url), {
-          type: 'module',
-        }),
-        problems: new Set(),
-      }
-      slot.worker.onmessage = ({ data }: MessageEvent<KqmWorkerReply>) =>
-        onReply(slot, data)
-      slot.worker.onerror = (e) => {
-        e.preventDefault?.()
-        workersBroke()
-      }
-      slots.push(slot)
+function startWorkers() {
+  const demand = slots.filter((slot) => slot.job).length + queue.length
+  const limit = poolSize()
+  for (let i = slots.length - 1; i >= limit; i--) {
+    if (slots[i].job) continue
+    slots[i].worker.terminate()
+    slots.splice(i, 1)
+  }
+  const target = Math.min(demand, limit)
+  while (slots.length < target) {
+    const slot: Slot = {
+      worker: new Worker(new URL('./worker.ts', import.meta.url), {
+        type: 'module',
+      }),
+      problems: new Map(),
     }
-  for (const slot of slots)
-    slot.worker.postMessage({
-      type: 'init',
-      mainValues,
-    } satisfies KqmWorkerCommand)
-  sentValues = mainValues
+    slot.worker.onmessage = ({ data }: MessageEvent<KqmWorkerReply>) =>
+      onReply(slot, data)
+    slot.worker.onerror = (e) => {
+      e.preventDefault?.()
+      workersBroke()
+    }
+    slots.push(slot)
+  }
 }
 
 /** A worker failed (did not load): the searches go on here */
@@ -175,9 +175,9 @@ export function queueKqmSetTasks(
   )
   if (workersUsable()) {
     try {
-      startWorkers(mainValues)
+      startWorkers()
     } catch {
-      workersFailed = true
+      workersBroke()
     }
   }
   if (workersUsable()) dispatch()
@@ -214,25 +214,37 @@ function nextJob(slot: Slot): Job | undefined {
 }
 
 function dispatch() {
-  for (const slot of slots) {
-    if (slot.job) continue
+  // Give the oldest job to a worker with its compiled formula before using a cold slot.
+  const firstKey = queue.length && keyOf(queue[0].task.problem)
+  const idle = slots.filter((slot) => !slot.job)
+  if (firstKey && idle.length > 1)
+    idle.sort(
+      (a, b) =>
+        Number(b.problems.has(firstKey)) - Number(a.problems.has(firstKey))
+    )
+  for (const slot of idle) {
     const job = nextJob(slot)
     if (!job) break
     slot.job = job
     const { problem } = job.task
     const key = keyOf(problem)
-    const has = slot.problems.has(key)
-    if (!has) {
-      slot.problems.add(key)
-      if (slot.problems.size > PROBLEMS_KEPT)
-        slot.problems.delete(slot.problems.values().next().value!)
+    if (slot.mainValues !== job.mainValues) {
+      slot.worker.postMessage({
+        type: 'init',
+        mainValues: job.mainValues,
+      } satisfies KqmWorkerCommand)
+      slot.mainValues = job.mainValues
     }
+    const previous = slot.problems.get(key)
+    slot.problems.set(key, job.task.mains)
+    if (slot.problems.size > PROBLEMS_KEPT)
+      slot.problems.delete(slot.problems.keys().next().value!)
     slot.worker.postMessage({
       type: 'set',
       id: job.id,
-      problem: has ? { id: key } : { ...problem, id: key },
+      problem: previous ? { id: key } : { ...problem, id: key },
       sets: job.task.sets,
-      mains: job.task.mains,
+      ...(previous !== job.task.mains && { mains: job.task.mains }),
       ...(job.task.mainsSearched !== undefined && {
         mainsSearched: job.task.mainsSearched,
       }),

@@ -1,4 +1,4 @@
-import type { KqmMainValues } from './pieces.js'
+import type { KqmMains, KqmMainValues } from './pieces.js'
 import type { KqmWorkerCommand, KqmWorkerReply } from './pool.js'
 import type { KqmProblem, KqmProblemSpec } from './problem.js'
 import { kqmProblem } from './problem.js'
@@ -20,6 +20,7 @@ const PROBLEMS_KEPT = 8
  */
 const IN_PARTS_CHARS = 64_000
 const problems = new Map<string, KqmProblem>()
+const mainChoices = new WeakMap<KqmProblem, KqmMains[]>()
 let mainValues: KqmMainValues = {}
 
 function problemFor(spec: Partial<KqmProblemSpec> & { id: string }) {
@@ -46,14 +47,16 @@ self.onmessage = ({ data }: MessageEvent<KqmWorkerCommand>) => {
       try {
         // (a problem that does not compile fails its own search, not the worker)
         const problem = problemFor(data.problem)
-        if (!problem) {
+        const mains = data.mains ?? (problem && mainChoices.get(problem))
+        if (!problem || !mains) {
           postMessage({ type: 'missing', id: data.id })
           return
         }
+        mainChoices.set(problem, mains)
         result = searchSet(
           problem,
           data.sets,
-          data.mains,
+          mains,
           mainValues,
           data.mainsSearched,
           data.exact

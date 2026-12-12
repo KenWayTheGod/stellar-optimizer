@@ -28,4 +28,28 @@ describe('a KQM search worker', () => {
     send({ type: 'set', id: 2, problem: { id: 'unknown' } } as never)
     expect(replies.at(-1)).toEqual({ type: 'missing', id: 2 })
   })
+
+  it('reuses main choices only for the compiled problem that received them', async () => {
+    await import('./worker.js')
+    const send = (data: KqmWorkerCommand) => scope.self.onmessage!({ data })
+    const problem = {
+      id: 'cached',
+      source: 'return [123]',
+      nTerms: 1,
+      mins: [],
+      scales: [],
+    }
+    const mains = [
+      { sands: 'atk_', goblet: 'atk_', circlet: 'critRate_' },
+    ] as const
+    send({ type: 'set', id: 3, problem, sets: {}, mains: [...mains] })
+    send({ type: 'set', id: 4, problem: { id: problem.id }, sets: {} })
+    expect(replies.at(-1)).toMatchObject({
+      type: 'done',
+      id: 4,
+      result: { mains: mains[0], score: { total: 123 } },
+    })
+    send({ type: 'set', id: 5, problem: { ...problem, id: 'other' }, sets: {} })
+    expect(replies.at(-1)).toEqual({ type: 'missing', id: 5 })
+  })
 })
