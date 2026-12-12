@@ -14,6 +14,8 @@ import { ArtCharDatabase, defaultTeamOptKqm } from '@genshin-optimizer/gi/db'
 import { describe, expect, it } from 'vitest'
 import { optimizeTeamKqm } from '../kqm'
 
+import { expectKqms, run, setup } from './kqmTestTeam'
+
 const file = process.env['KQM_DB']
 describe.skipIf(!file)('KQM mode on a real export', () => {
   it('runs', async () => {
@@ -124,4 +126,22 @@ describe.skipIf(!file)('KQM mode on a real export', () => {
       )
     }
   }, 900_000)
+})
+
+it.each([
+  false,
+  true,
+])('Ayaka and Shenhe with fullSearch=%s', async (fullSearch) => {
+  const times: number[] = []
+  for (let i = 0; i < 6; i++) {
+    const { database, teamId, teamOpt } = setup()
+    teamOpt.kqm!.fullSearch = fullSearch
+    const start = performance.now()
+    const result = (await run(database, teamId, teamOpt))!
+    const elapsed = performance.now() - start
+    if (i) times.push(Math.round(elapsed))
+    expectKqms(result)
+    expect(result.after.total).toBeCloseTo(444041.3458474413, 6)
+  }
+  console.log('Runs (ms)', times, 'median', [...times].sort((a, b) => a - b)[2])
 })

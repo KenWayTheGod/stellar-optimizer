@@ -84,11 +84,7 @@ export function createKqmRunRounds(
     weaponScreens,
   } = runSearches
 
-  /**
-   * One member's step: weapons screened with its current artifacts, then the best few searched
-   * (all at once, in the workers; its current weapon's search starts first, while the others are
-   * screened)
-   */
+  /** Score every weapon with the current sets, then search sets for the finalists. */
   const memberStep = async (
     ck: CharacterKey,
     state: Partial<Record<CharacterKey, KqmBuild>>,
@@ -102,29 +98,9 @@ export function createKqmRunRounds(
   ) => {
     const current = state[ck]!
     const counter: Counter = { done: 0, total: 0 }
-    const searches = new Map<string, ReturnType<typeof searchArtifacts>>()
-    // (the weapons' problems, as they come: their searches are then queued at once)
-    const built = new Map<string, Problem>()
-    const search = (weapon: KqmWeapon) => {
-      const id = `${weapon.key}@${weapon.refinement}`
-      let found = searches.get(id)
-      if (!found) {
-        const problem = built.get(id)
-        found = problem
-          ? searchWith(ck, weapon, state, problem, { counter })
-          : searchArtifacts(ck, weapon, state, { counter })
-        searches.set(id, found)
-      }
-      return found
-    }
-    if (weaponsFor(ck, state).some((w) => w.key === current.weapon.key))
-      search(current.weapon).catch(() => undefined)
-    // The workers are free while the weapons are tried here: each weapon's search with the current
-    // sets starts as soon as it is tried (so that at the end no weapon in the member's ranking,
-    // each weapon with the chosen sets, beats the chosen build), and a weapon's full search as
-    // soon as it is among the best few so far (most of them stay)
+    // Tentative leaders can fall out of the top four. Their full searches would block the finalists.
     const withCurrentSets: ReturnType<typeof searchArtifacts>[] = []
-    const screened: { weapon: KqmWeapon; score: Score }[] = []
+    const screened: { weapon: KqmWeapon; score: Score; problem: Problem }[] = []
     const rawScreened: { weapon: KqmWeapon; score: Score }[] = []
     const spaceMains = spaces.get(ck)!.mains
     const allowed = weaponsFor(ck, state)
@@ -146,14 +122,13 @@ export function createKqmRunRounds(
       const problem = await problems[i]
       enqueueProblem(i + PREFETCH)
       if (!problem) continue
-      built.set(`${weapon.key}@${weapon.refinement}`, problem)
       rawScreened.push({ weapon, score: scoreOf(problem, kqmValues(current)) })
       const score = createProblemScreener(
         problem,
         current,
         spaceMains
       )(current.sets)
-      screened.push({ weapon, score })
+      screened.push({ weapon, score, problem })
       const found = searchWith(ck, weapon, state, problem, {
         setsList: [current.sets],
         setsKept: 1,
@@ -161,21 +136,19 @@ export function createKqmRunRounds(
       })
       found.catch(() => undefined)
       withCurrentSets.push(found)
-      if (
-        screened.filter((s) => better(s.score, score)).length < WEAPONS_SEARCHED
-      )
-        search(weapon).catch(() => undefined)
     }
     progressState.tried += allowed.length
     screened.sort((a, b) => compareScores(a.score, b.score))
     weaponScreens.set(ck, rawScreened)
-    const weapons = screened.slice(0, WEAPONS_SEARCHED).map((s) => s.weapon)
+    const finalists = screened.slice(0, WEAPONS_SEARCHED)
+    const found = finalists.map(({ weapon, problem }) =>
+      searchWith(ck, weapon, state, problem, { counter })
+    )
     if (
       allowed.some((w) => w.key === current.weapon.key) &&
-      !weapons.some((w) => w.key === current.weapon.key)
+      !finalists.some(({ weapon }) => weapon.key === current.weapon.key)
     )
-      weapons.push(current.weapon)
-    const found = weapons.map(search)
+      found.push(searchArtifacts(ck, current.weapon, state, { counter }))
     counter.onDone = () => report('artifacts', counter.done, counter.total)
     report('artifacts', counter.done, counter.total)
     const all = Promise.all([...found, ...withCurrentSets])

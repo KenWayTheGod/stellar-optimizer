@@ -4,6 +4,7 @@ import { isSacrificialWeapon } from '@genshin-optimizer/engine/sim'
 import type { KqmPlayed } from '@genshin-optimizer/engine/team'
 import type { CharacterKey } from '@genshin-optimizer/gi/consts'
 import type {
+  KqmMains,
   KqmSetSearch,
   KqmSets,
   KqmSetTask,
@@ -11,7 +12,9 @@ import type {
 import {
   compareScores,
   DEFICIT_TOL,
+  distinctMains,
   KqmSearchCancelled,
+  kqmFourStarPieces,
   queueKqmSetTasks,
   scoreOf,
   searchSet,
@@ -154,13 +157,27 @@ export function createKqmRunSearches(
   /** A set's search (main stats and rolls), in a worker; each one once per run */
   const setSearches = new Map<string, Promise<KqmSetSearch | undefined>>()
   const exactRolls = !!kqm.fullSearch
+  const choices = new WeakMap<Problem, KqmMains[]>()
+  function mainsFor(ck: CharacterKey, problem: Problem) {
+    let mains = choices.get(problem)
+    if (!mains) {
+      mains = distinctMains(problem, spaces.get(ck)!.mains)
+      choices.set(problem, mains)
+    }
+    return mains
+  }
   const setSearch = (
     ck: CharacterKey,
     problem: Problem,
     sets: KqmSets,
     counter?: Counter
   ) => {
-    const key = `${problem.spec.id}|${kqmSetsId(sets)}${exactRolls ? '|exact' : ''}`
+    // Only set counts read by the formula and the rarity mix affect the roll search.
+    const relevant = Object.fromEntries(
+      Object.entries(sets).filter(([key]) => problem.scales.has(key))
+    )
+    const four = kqmFourStarPieces(sets, kqmMainValues())
+    const key = `${problem.spec.id}|${four}|${kqmSetsId(relevant)}|${mainsSearched ?? 'default'}|${exactRolls}`
     let search = setSearches.get(key)
     // (searched before, in the run or an earlier comparison)
     if (!search && work.value.searches.has(key)) {
@@ -172,7 +189,7 @@ export function createKqmRunSearches(
         problem: problem.spec,
         local: problem,
         sets,
-        mains: spaces.get(ck)!.mains,
+        mains: mainsFor(ck, problem),
         ...(mainsSearched !== undefined && { mainsSearched }),
         ...(exactRolls && { exact: true }),
       }
