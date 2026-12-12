@@ -48,8 +48,8 @@ export function splitFormulasSuite(list: PlayedTeam[]) {
           })!
           for (const standard of ['kqms', 'top'] as const) {
             const spec = { ...built, standard }
-            const parts = kqmProblem(spec, true)
-            const whole = kqmProblem(spec)
+            const parts = kqmProblem(spec, true, 'javascript')
+            const whole = kqmProblem(spec, false, 'javascript')
             for (const sets of SETS)
               expect(searchSet(parts, sets, MAINS, kqmMainValues())).toEqual(
                 searchSet(whole, sets, MAINS, kqmMainValues())

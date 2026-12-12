@@ -399,10 +399,7 @@ describe('formula DAG canonicalization', () => {
       mainsSearched?: number
       exact: boolean
     }
-    const problem = kqmProblem(
-      fixture.spec,
-      fixture.spec.source.length > 64_000
-    )
+    const problem = kqmProblem(fixture.spec, 'auto')
     const dag = problem.dag!()!
     const rollVals = allSubstatKeys.map((k) =>
       kqmRollValue(k, problem.standard)

@@ -2,11 +2,8 @@ import { teamRotationNodes } from '@genshin-optimizer/engine/team'
 import type { CharacterKey, GenderKey } from '@genshin-optimizer/gi/consts'
 import type { ArtCharDatabase } from '@genshin-optimizer/gi/db'
 import type { KqmProblemSpec } from '@genshin-optimizer/gi/solver'
-import {
-  mergeIdentical,
-  precomputeSource,
-  prod,
-} from '@genshin-optimizer/gi/wr'
+import { kqmFormulaIR } from '@genshin-optimizer/gi/solver'
+import { mergeIdentical, prod } from '@genshin-optimizer/gi/wr'
 
 /** What a KQM problem is built from: a member's artifacts variable, the rest of the team fixed */
 export type KqmBuildSettings = Parameters<typeof teamRotationNodes>[3] & {
@@ -24,11 +21,7 @@ export interface KqmBuiltProblem extends Omit<KqmProblemSpec, 'id'> {
   members: CharacterKey[]
 }
 
-/**
- * The team's rotation damage and the member's requirements as a function of the member's
- * artifact stats, compiled to source (`precomputeSource`) with its identical parts shared
- * (`mergeIdentical`)
- */
+/** Shared graph of rotation damage followed by the member's requirements. */
 export function buildKqmProblem(
   database: ArtCharDatabase,
   teamId: string,
@@ -39,28 +32,19 @@ export function buildKqmProblem(
   const nodes = teamRotationNodes(database, teamId, gender, rotation)
   if (!nodes) return undefined
   // each buff group is optimized apart: shared parts (the member's stats, the teammates' buffs)
-  // would be computed once per group without the merge, which makes the source ~8x larger
+  // would be computed once per group without the merge
   const formulas = mergeIdentical([
     ...nodes.terms.map((t) =>
       objectiveScale === undefined ? t.node : prod(objectiveScale, t.node)
     ),
     ...nodes.constraints.map((c) => c.value),
   ])
-  const scales = new Set<string>()
-  const source = precomputeSource(
-    formulas,
-    {},
-    (r) => {
-      scales.add(r.path[1])
-      return r.path[1]
-    },
-    1
-  )
+  const graph = kqmFormulaIR(formulas)
   return {
-    source,
+    graph,
     nTerms: nodes.terms.length,
     mins: nodes.constraints.map((c) => c.min),
-    scales: [...scales],
+    scales: graph.columns,
     paths: nodes.constraints.map((c) => c.path),
     members: nodes.constraints.map((c) => c.characterKey),
   }

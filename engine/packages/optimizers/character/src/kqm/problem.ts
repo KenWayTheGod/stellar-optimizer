@@ -1,15 +1,19 @@
 import { allSubstatKeys } from '@genshin-optimizer/gi/consts'
 import type { KqmFormulaDag } from './analyze.js'
 import { parseFormulaDag } from './analyze.js'
+import type { KqmFormulaIR } from './formulaIR.js'
+import { analysisDag, referenceSource } from './formulaIR.js'
 import { splitFormulas } from './formulas.js'
 import type { KqmStandard } from './standards.js'
 import { kqmStandardOf } from './standards.js'
+import { wasmScore } from './wasmScore.js'
 
 /** A compiled problem as it is sent to a worker */
 export interface KqmProblemSpec {
   id: string
-  /** `precomputeSource` of the damage terms, then the requirements */
-  source: string
+  graph?: KqmFormulaIR
+  /** Legacy and hand-written problems can still supply precomputeSource. */
+  source?: string
   nTerms: number
   mins: number[]
   /** The stats the damage or a requirement reads */
@@ -32,6 +36,7 @@ export interface KqmProblem {
    * search's hot loop uses (stats read by name from an object cost several times the arithmetic)
    */
   valuesAt: (stats: Float64Array) => Float64Array
+  scoreAt?: (stats: Float64Array) => KqmScore
   /** The stats the formulas read, in the order of `valuesAt`'s array */
   columns: readonly string[]
   /** A stat's place in that array (-1: nothing reads it) */
@@ -44,8 +49,7 @@ export interface KqmProblem {
   /** The artifact standard */
   standard: KqmStandard
   /**
-   * Parsed formula DAG for exact per-set dependency, monotonicity and dominance proofs (parsed
-   * on the first call: only the exact searches read it, and a team's is several MB)
+   * Lazy formula DAG for exact per-set dependency, monotonicity and dominance proofs.
    */
   dag?: () => KqmFormulaDag | undefined
 }
@@ -98,32 +102,78 @@ function lazyDag(
   }
 }
 
-/**
- * `inParts`: the formulas run in parts that run again only where the stats changed
- * (`splitFormulas`: the same values), for a search's millions of evaluations; the page scores
- * each of its hundreds of problems a few times, and splitting one costs ~4 MB of garbage
- */
+type Evaluator = Pick<KqmProblem, 'valuesAt' | 'dag' | 'scoreAt'> & {
+  values?: KqmProblem['values']
+}
+
+function javascriptFormulas(
+  spec: Omit<KqmProblemSpec, 'id'>,
+  inParts: boolean | 'auto',
+  columns: string[],
+  index: Map<string, number>
+): Evaluator {
+  const { graph, nTerms, mins } = spec
+  const source = graph ? referenceSource(graph) : spec.source
+  if (source === undefined) throw new Error('Missing KQM formulas')
+  const out = new Float64Array(nTerms + mins.length)
+  const arrayReads = source.replace(STAT_READ, (_, key: string) => {
+    if (!index.has(key)) index.set(key, columns.push(key) - 1)
+    return `V[${index.get(key)}]`
+  })
+  if (/\bb\[/.test(arrayReads)) {
+    // Other read forms must still be evaluated by name.
+    for (const key of spec.scales)
+      if (!index.has(key)) index.set(key, columns.push(key) - 1)
+    const compute = new Function('b', 'o', intoOut(source)) as (
+      b: { values: Record<string, number> }[],
+      o: Float64Array
+    ) => Float64Array
+    const arg = [{ values: {} as Record<string, number> }]
+    const values: KqmProblem['values'] = (v) => {
+      arg[0].values = v
+      return compute(arg, out)
+    }
+    return {
+      values,
+      valuesAt: (stats) =>
+        values(Object.fromEntries(columns.map((k, j) => [k, stats[j]]))),
+    }
+  }
+  // Above ~64 KB V8 struggles to optimize a single function in search workers.
+  const split =
+    (inParts === 'auto' ? source.length > 64_000 : inParts) &&
+    splitFormulas(
+      arrayReads,
+      columns.map((k) => SPLIT_BIT[k] ?? OTHER_BIT),
+      out
+    )
+  const dag = graph ? undefined : lazyDag(source, index, columns, nTerms)
+  if (split) return { valuesAt: split, dag }
+  const compute = new Function('V', 'o', intoOut(arrayReads)) as (
+    V: Float64Array,
+    o: Float64Array
+  ) => Float64Array
+  return { valuesAt: (stats) => compute(stats, out), dag }
+}
+
+/** `inParts` controls the JS evaluator. Use 'auto' for repeated worker searches. */
 export function kqmProblem(
   spec: Omit<KqmProblemSpec, 'id'>,
-  inParts = false
+  inParts: boolean | 'auto' = false,
+  backend: 'auto' | 'javascript' = 'auto'
 ): KqmProblem {
-  const { nTerms, mins } = spec
-  const out = new Float64Array(nTerms + mins.length)
-  // ...and reading the stats from an array, one entry per stat read (`V[j]`), instead of by name
-  // from an object (`b[0].values["key"] ?? 0`): the search's stat objects hold a different set of
-  // keys per set and main stat, and those reads cost several times the arithmetic. The same
-  // values either way: `statsOf` keeps the `?? 0`, and the formulas read each stat once.
-  const columns: string[] = []
-  const index = new Map<string, number>()
-  const arrayReads = spec.source.replace(STAT_READ, (_, key: string) => {
-    let j = index.get(key)
-    if (j === undefined) {
-      j = columns.length
-      index.set(key, j)
-      columns.push(key)
-    }
-    return `V[${j}]`
-  })
+  const { nTerms, mins, graph } = spec
+  const columns = graph?.columns ?? []
+  const index = new Map(columns.map((key, i) => [key, i]))
+  const standard = kqmStandardOf(spec.standard)
+  const scales = new Set(spec.scales)
+  const wasm =
+    graph && backend === 'auto'
+      ? wasmScore(graph, nTerms, mins)
+      : undefined
+  const evaluator: Evaluator =
+    wasm ?? javascriptFormulas(spec, inParts, columns, index)
+  const { valuesAt } = evaluator
   const statsOf = (
     v: Record<string, number>,
     into = new Float64Array(columns.length)
@@ -131,43 +181,15 @@ export function kqmProblem(
     for (let j = 0; j < columns.length; j++) into[j] = v[columns[j]] ?? 0
     return into
   }
-  let valuesAt: (stats: Float64Array) => Float64Array
-  let values: (v: Record<string, number>) => Float64Array
-  let dag: KqmProblem['dag']
-  if (/\bb\[/.test(arrayReads)) {
-    // (a read in another form: by name, as `precompute` wrote them, the array's stats included)
-    for (const key of spec.scales)
-      if (!index.has(key)) index.set(key, columns.push(key) - 1)
-    const compute = new Function('b', 'o', intoOut(spec.source)) as (
-      b: { values: Record<string, number> }[],
-      o: Float64Array
-    ) => Float64Array
-    const arg = [{ values: {} as Record<string, number> }]
-    values = (v) => {
-      arg[0].values = v
-      return compute(arg, out)
+  const scratch = new Float64Array(columns.length)
+  const values = evaluator.values ?? ((v) => valuesAt(statsOf(v, scratch)))
+  let dag = evaluator.dag
+  if (graph) {
+    let expanded: KqmFormulaDag | null | undefined
+    dag = () => {
+      if (expanded === undefined) expanded = analysisDag(graph, nTerms) ?? null
+      return expanded ?? undefined
     }
-    valuesAt = (stats) =>
-      values(Object.fromEntries(columns.map((k, j) => [k, stats[j]])))
-  } else {
-    dag = lazyDag(spec.source, index, columns, nTerms)
-    const split =
-      inParts &&
-      splitFormulas(
-        arrayReads,
-        columns.map((k) => SPLIT_BIT[k] ?? OTHER_BIT),
-        out
-      )
-    if (split) valuesAt = split
-    else {
-      const compute = new Function('V', 'o', intoOut(arrayReads)) as (
-        V: Float64Array,
-        o: Float64Array
-      ) => Float64Array
-      valuesAt = (stats) => compute(stats, out)
-    }
-    const scratch = new Float64Array(columns.length)
-    values = (v) => valuesAt(statsOf(v, scratch))
   }
   return {
     run: (v) => {
@@ -178,13 +200,14 @@ export function kqmProblem(
     },
     values,
     valuesAt,
+    ...(wasm && { scoreAt: wasm.scoreAt }),
     columns,
     columnOf: (key) => index.get(key) ?? -1,
     statsOf: (v) => statsOf(v),
     nTerms,
     mins,
-    scales: new Set(spec.scales),
-    standard: kqmStandardOf(spec.standard),
+    scales,
+    standard,
     ...(dag && { dag }),
   }
 }
@@ -216,6 +239,7 @@ export function scoreOf(
 
 /** `scoreOf` from the stats as an array (`problem.columns` order; see `KqmProblem.valuesAt`) */
 export function scoreAt(problem: KqmProblem, stats: Float64Array): KqmScore {
+  if (problem.scoreAt) return problem.scoreAt(stats)
   return scoreFrom(problem, problem.valuesAt(stats))
 }
 

@@ -3,6 +3,7 @@
 Newest first. One line per change: `- <local time with offset> · <commit> · <scope>: <summary>`.
 See AGENTS.md for the rules.
 
+- 2026-12-12 06:10 -05:00 · pending · optimizers/kqm: Build a numeric formula graph for exact analysis and WebAssembly scoring with a JavaScript fallback.
 - 2026-12-12 01:20 -05:00 · 50d81e88 · optimizers/kqm: Share a logical CPU budget between builders and search workers with memory-aware Auto, Performance and Custom modes (browser timings unmeasured).
 - 2026-12-12 01:06 -05:00 · 4593ac00 · optimizers/character: Start KQM search workers on demand, prioritize cached formulas and send unchanged main choices once per worker and problem (browser timings unmeasured).
 - 2026-12-12 00:35 -05:00 · 04323a8d · optimizers/kqm: Reuse identical Sacrificial reset histories and skip unused CRIT work. Combined CPU changes reduced Ayaka/Shenhe median Quick 845 to 625 ms and Full 1230 to 605 ms and Skirk/Furina Full 74.0 to 40.9 s with unchanged damage.

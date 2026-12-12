@@ -393,8 +393,8 @@ describe('KQM exact substat allocation (Mitya regression)', () => {
 
     // Verify exact mode bit-for-bit parity between inParts=true and inParts=false
     const spec = { ...built120, standard: 'good' as const }
-    const parts = kqmProblem(spec, true)
-    const whole = kqmProblem(spec, false)
+    const parts = kqmProblem(spec, true, 'javascript')
+    const whole = kqmProblem(spec, false, 'javascript')
     const sets: KqmSets = { DisenchantmentInDeepShadow: 4 }
     expect(searchSet(parts, sets, allMains, mv, undefined, true)).toEqual(
       searchSet(whole, sets, allMains, mv, undefined, true)

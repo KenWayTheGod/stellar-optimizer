@@ -74,6 +74,7 @@ export {
   kqmCustomOf,
   kqmCustomTier,
   kqmFourStarPieces,
+  kqmFormulaIR,
   kqmOwnOf,
   kqmParallelism,
   kqmProblem,

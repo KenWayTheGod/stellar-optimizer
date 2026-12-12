@@ -153,6 +153,15 @@ export function parseFormulaDag(
 
   const outputs = parseArgList(end[1], ',', index)
   if (!outputs || outputs.length < nTerms) return undefined
+  return formulaDag(stmts, outputs, columns, nTerms)
+}
+
+export function formulaDag(
+  stmts: Stmt[],
+  outputs: Arg[],
+  columns: readonly string[],
+  nTerms: number
+): KqmFormulaDag {
   const colSubBit = new Int32Array(columns.length)
   for (let j = 0; j < columns.length; j++)
     colSubBit[j] = SUBSTAT_BIT[columns[j]] ?? 0

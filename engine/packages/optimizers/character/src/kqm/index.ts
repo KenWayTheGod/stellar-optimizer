@@ -1,3 +1,4 @@
+export { kqmFormulaIR } from './formulaIR.js'
 export type { OwnPiece, OwnRollsProblem } from './ownRolls.js'
 export {
   ownRollsProblem,
