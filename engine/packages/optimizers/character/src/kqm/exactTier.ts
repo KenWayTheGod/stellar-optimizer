@@ -239,11 +239,6 @@ function solveNonSpillTierExact(
 
   const g = groups.length
   const maxCrit = critOpt ? Math.min(Wrem, critOpt.maxCr + critOpt.maxCd) : 0
-  const minOuterSum = Math.max(0, Wrem - maxCrit)
-  const maxOuterSum = Wrem
-  const minOuter5 = Math.max(0, W5 - max5Crit)
-  const maxOuter5 = W5
-  const minOuter4 = Math.max(0, W4 - max4Crit)
 
   const capsAll = buildGroupSubsetCaps(
     allPacker,
@@ -309,11 +304,11 @@ function solveNonSpillTierExact(
         groups,
         capsAll,
         caps5,
-        minOuterSum,
-        maxOuterSum,
-        minOuter5,
-        maxOuter5,
-        minOuter4,
+        Wrem - maxCrit,
+        Wrem,
+        W5 - max5Crit,
+        W5,
+        W4 - max4Crit,
         W4,
         mixed,
         loR,
@@ -525,24 +520,18 @@ function solveNonSpillTierExact(
         }
       : undefined
 
-  const runUniformLeaf = (sumOuter: number) => {
-    if (!uniformCtx) return
-    uniformCtx.incumbent = incumbent
-    expandUniformLeaf(uniformCtx, 0, sumOuter)
-    incumbent = uniformCtx.incumbent
-    if (uniformCtx.foundBetter) foundBetter = true
-  }
-  const runMixedLeaf = (sumR: number, sum5: number) => {
-    if (!mixedCtx) return
-    mixedCtx.incumbent = incumbent
-    expandMixedLeaf(mixedCtx, 0, sumR, sum5)
-    incumbent = mixedCtx.incumbent
-    if (mixedCtx.foundBetter) foundBetter = true
+  const runLeaf = (sum: number, sum5: number) => {
+    const ctx = mixedCtx ?? uniformCtx
+    if (!ctx) return
+    ctx.incumbent = incumbent
+    if ('packer5' in ctx) expandMixedLeaf(ctx, 0, sum, sum5)
+    else expandUniformLeaf(ctx, 0, sum)
+    incumbent = ctx.incumbent
+    if (ctx.foundBetter) foundBetter = true
   }
 
   if (g === 0) {
-    if (mixed) runMixedLeaf(0, 0)
-    else runUniformLeaf(0)
+    runLeaf(0, 0)
   } else if (canBranch) {
     const { loR: loR0, hiR: hiR0, lo5: lo50, hi5: hi50 } = initRootBox()
     if (
@@ -556,8 +545,7 @@ function solveNonSpillTierExact(
       else return bestLayout
     }
 
-    // The bound Rust kernel handles only the fixed-line, five-star
-    // monotone CR/CD traversal. Keep the same layout witness on both paths.
+    // Both kernels return counts so JS still selects the canonical layout.
     if (
       uniformCtx &&
       scaleHi === 1 &&
@@ -611,13 +599,10 @@ function solveNonSpillTierExact(
           const c5 = W5 - sumLo5
           const c4 = W4 - (sumLoR - sumLo5)
           if (c5 < 0 || c4 < 0 || c5 > max5Crit || c4 > max4Crit) return
-          leafR.set(loR)
           leaf5.set(lo5)
-          runMixedLeaf(sumLoR, sumLo5)
-        } else {
-          leafR.set(loR)
-          runUniformLeaf(sumLoR)
         }
+        leafR.set(loR)
+        runLeaf(sumLoR, sumLo5)
         return
       }
 
@@ -639,26 +624,27 @@ function solveNonSpillTierExact(
         const lLoR = new Int32Array(loR)
         const lHiR = new Int32Array(hiR)
         lHiR[splitIdx] = mid
-        branch(
-          lLoR,
-          lHiR,
-          lo5 ? new Int32Array(lo5) : undefined,
-          hi5 ? new Int32Array(hi5) : undefined
-        )
+        branch(lLoR, lHiR, lo5?.slice(), hi5?.slice())
 
         const rLoR = new Int32Array(loR)
         const rHiR = new Int32Array(hiR)
         rLoR[splitIdx] = mid + 1
-        branch(
-          rLoR,
-          rHiR,
-          lo5 ? new Int32Array(lo5) : undefined,
-          hi5 ? new Int32Array(hi5) : undefined
-        )
+        branch(rLoR, rHiR, lo5?.slice(), hi5?.slice())
       }
     }
 
-    branch(loR0, hiR0, lo50, hi50)
+    if (mixedCtx && !limitedMask && problem.mixedTier)
+      foundBetter = problem.mixedTier.search(
+        mixedCtx,
+        loR0,
+        hiR0,
+        capsAll,
+        caps5,
+        maxCrit,
+        erGrpIdx,
+        mixedErFrontier
+      )
+    else branch(loR0, hiR0, lo50, hi50)
   } else {
     const found =
       mixed && packer4

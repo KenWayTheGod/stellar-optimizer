@@ -186,7 +186,11 @@ export function wasmScore(
     const values = buffer.subarray(0, ir.outputs.length)
     return {
       screenTier: runtime?.bind(score),
+      kqms: runtime?.kqms,
       uniformTier: runtime?.uniformTier,
+      mixedTier: runtime?.mixedTier,
+      nonMonoTier: runtime?.nonMonoTier,
+      spillTier: runtime?.spillTier,
       scoreAt(stats: Float64Array) {
         buffer.set(stats)
         const total = score(ptr, ptr + deficit * 8)

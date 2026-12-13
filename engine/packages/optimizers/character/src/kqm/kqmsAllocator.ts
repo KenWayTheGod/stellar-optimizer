@@ -52,10 +52,14 @@ export function kqmsAllocator(
 export type Allocation = ReturnType<ReturnType<typeof kqmsAllocator>>
 
 /** Keep the winning counts for refinement without materializing a build for every screen. */
-export function screenRolls(plan: Allocation) {
+export function screenRolls(plan: Allocation): ScreenedRolls {
   const { problem, baseStats, budget, columns, steps, limits } = plan
   const stats = new Float64Array(baseStats)
   const counts = new Int32Array(columns.length)
+  if (problem.kqms) {
+    const { remaining, score } = problem.kqms.screen(plan, counts, stats)
+    return { plan, counts, stats, remaining, score }
+  }
   let score: KqmScore | undefined
   let remaining = budget
   for (; remaining > 0; remaining--) {
@@ -88,12 +92,20 @@ export function screenRolls(plan: Allocation) {
   }
 }
 
-export type ScreenedRolls = ReturnType<typeof screenRolls>
+export interface ScreenedRolls {
+  plan: Allocation
+  counts: Int32Array
+  stats: Float64Array
+  remaining: number
+  score: KqmScore
+}
 
 /** Consumes the screen once, after sorting. */
 export function refineScreen(screen: ScreenedRolls) {
   const { plan, stats, counts, score } = screen
   if (counts.length < 2) return score
+  if (plan.problem.kqms)
+    return plan.problem.kqms.screen(plan, counts, stats, screen).score
   return refineRollVector(
     plan.problem,
     plan.baseStats,

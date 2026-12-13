@@ -6,8 +6,15 @@ import { analysisDag, referenceSource } from './formulaIR.js'
 import { splitFormulas } from './formulas.js'
 import type { KqmStandard } from './standards.js'
 import { kqmStandardOf } from './standards.js'
+import type { KqmsSearch } from './wasmKqms.js'
 import { wasmScore } from './wasmScore.js'
-import type { TierScreen, UniformSearch } from './wasmScreen.js'
+import type {
+  MixedSearch,
+  NonMonoSearch,
+  SpillSearch,
+  TierScreen,
+  UniformSearch,
+} from './wasmScreen.js'
 
 /** A compiled problem as it is sent to a worker */
 export interface KqmProblemSpec {
@@ -39,7 +46,11 @@ export interface KqmProblem {
   valuesAt: (stats: Float64Array) => Float64Array
   scoreAt?: (stats: Float64Array) => KqmScore
   screenTier?: TierScreen
+  kqms?: KqmsSearch
   uniformTier?: UniformSearch
+  mixedTier?: MixedSearch
+  nonMonoTier?: NonMonoSearch
+  spillTier?: SpillSearch
   /** The stats the formulas read, in the order of `valuesAt`'s array */
   columns: readonly string[]
   /** A stat's place in that array (-1: nothing reads it) */
@@ -206,7 +217,11 @@ export function kqmProblem(
     ...(wasm && {
       scoreAt: wasm.scoreAt,
       screenTier: wasm.screenTier,
+      kqms: wasm.kqms,
       uniformTier: wasm.uniformTier,
+      mixedTier: wasm.mixedTier,
+      nonMonoTier: wasm.nonMonoTier,
+      spillTier: wasm.spillTier,
     }),
     columns,
     columnOf: (key) => index.get(key) ?? -1,

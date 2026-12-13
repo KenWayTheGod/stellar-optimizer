@@ -194,6 +194,23 @@ export function solveSpillTierExact(
   const P = specs.length
   const col = allSubstatKeys.map((k) => problem.columnOf(k))
   const monotone = analysis?.monotone ?? false
+  const warmKept = !!warm && (!cutoff || betterScore(warm.score, cutoff))
+  let incumbent = warmKept ? warm!.score : (cutoff ?? NEG_INF)
+  let bestLayout: KqmPiece[] | undefined = warmKept ? warm!.layout : undefined
+  const result = problem.spillTier?.(
+    specs,
+    baseStats,
+    col,
+    rollVals,
+    wantedMask,
+    monotone,
+    limits,
+    incumbent,
+    nodeBudget
+  )
+  if (result === 'stopped') return warm?.layout
+  if (result === 'unchanged') return bestLayout
+  if (result) return result
 
   const pieceMaxRoll: Float64Array[] = specs.map((spec) => {
     const arr = new Float64Array(n)
@@ -235,9 +252,6 @@ export function solveSpillTierExact(
     for (let j = 0; j < n; j++)
       sufMaxRoll[i][j] = sufMaxRoll[i + 1][j] + pieceMaxRoll[i][j]
 
-  const warmKept = !!warm && (!cutoff || betterScore(warm.score, cutoff))
-  let incumbent = warmKept ? warm!.score : (cutoff ?? NEG_INF)
-  let bestLayout: KqmPiece[] | undefined = warmKept ? warm!.layout : undefined
   // (each stat's wanted rolls so far: Custom's limits hold them between their least and most)
   const placed = new Int32Array(n)
   const count = (piece: KqmPiece, sign: number) => {
@@ -572,6 +586,16 @@ export function enumNonMonoUniform(
   bounds?: { lo: ArrayLike<number>; hi: ArrayLike<number> },
   nodeBudget = NON_MONO_NODES
 ): { counts?: Int32Array; score: KqmScore; stopped: boolean } {
+  const result = problem.nonMonoTier?.(
+    packer,
+    baseStats,
+    cols,
+    steps,
+    startIncumbent,
+    bounds,
+    nodeBudget
+  )
+  if (result) return result
   const m = packer.statCount
   const stats = new Float64Array(baseStats)
   const cur = new Int32Array(m)
@@ -631,6 +655,22 @@ export function enumNonMonoMixed(
   bounds?: { lo: ArrayLike<number>; hi: ArrayLike<number> },
   nodeBudget = NON_MONO_NODES
 ): { r5?: Int32Array; r4?: Int32Array; score: KqmScore; stopped: boolean } {
+  const result = problem.nonMonoTier?.(
+    packer5,
+    baseStats,
+    cols,
+    rVals,
+    startIncumbent,
+    bounds,
+    nodeBudget,
+    packer4,
+    scaleHi,
+    scaleLo
+  )
+  if (result) {
+    const { counts: r5, r4, score, stopped } = result
+    return { r5, r4, score, stopped }
+  }
   const m = packer5.statCount
   const stats = new Float64Array(baseStats)
   const curR5 = new Int32Array(m)

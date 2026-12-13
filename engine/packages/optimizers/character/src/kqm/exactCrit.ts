@@ -417,6 +417,16 @@ export function buildMixedErFrontier(
   scaleLo: number
 ): MixedErPair[] | undefined {
   if (erCol < 0) return undefined
+  if (problem.mixedTier)
+    return problem.mixedTier.frontier(
+      workBase,
+      erCol,
+      erVal,
+      max5,
+      max4,
+      scaleHi,
+      scaleLo
+    )
   const probe = new Float64Array(workBase)
   const okAt = (r5: number, r4: number): boolean => {
     probe[erCol] = workBase[erCol] + (r5 * scaleHi + r4 * scaleLo) * erVal

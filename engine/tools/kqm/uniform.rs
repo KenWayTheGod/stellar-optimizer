@@ -1,15 +1,20 @@
-//! Five fixed-line 5-star pieces, monotone outer groups and monotone CR/CD.
+//! Shared tier packing and fixed-line 5-star branch-and-bound.
 //! JS retains the root cutoff, warm start, analysis and final layout witness.
 use super::{buffer, Score};
+mod kqms;
+mod mixed;
+mod non_mono;
+mod spill;
 
 const N: usize = 10;
 const P: usize = 5;
 const MASKS: usize = 1 << P;
 type Counts = [i32; N];
 
-// Same f64 slots as bindUniform in wasmScreen.ts. Kept separate from the
+// Same f64 slots as bindRecord in wasmScreen.ts. Kept separate from the
 // screen records so alternating searches never invalidate the bound problem.
-static mut INPUT: [f64; 280] = [0.; 280];
+const RECORD: usize = 280;
+static mut INPUT: [f64; RECORD * 2 + 62] = [0.; RECORD * 2 + 62];
 
 #[no_mangle]
 pub extern "C" fn uniform_buffer() -> *mut f64 {
@@ -54,6 +59,7 @@ struct Group {
     covers: bool,
 }
 
+#[derive(Default)]
 struct Packer {
     stats: [Stat; N],
     m: usize,
@@ -62,8 +68,7 @@ struct Packer {
     capacity: [i32; MASKS],
 }
 
-// Fixed-line specialization of createTierPacker.isPackable. Only existence
-// matters here. JS still chooses the canonical masks for the winning vector.
+// JS still chooses the canonical masks for the winning vector.
 struct Packing<'a> {
     packer: &'a Packer,
     counts: &'a Counts,
@@ -77,7 +82,25 @@ struct Packing<'a> {
 }
 
 impl Packer {
+    fn crit_splits(&self, counts: &mut Counts, cr_pos: usize, cd_pos: usize, total: i32) -> u32 {
+        let lo = 0.max(total - self.stats[cd_pos].max);
+        let hi = total.min(self.stats[cr_pos].max);
+        let mut feasible = 0u32;
+        for cr in lo..=hi {
+            counts[cr_pos] = cr;
+            counts[cd_pos] = total - cr;
+            if self.fits(counts) {
+                feasible |= 1 << cr;
+            }
+        }
+        feasible
+    }
+
     fn fits(&self, counts: &Counts) -> bool {
+        self.fits_with::<false>(counts, &[0; P])
+    }
+
+    fn fits_with<const FREE: bool>(&self, counts: &Counts, slack: &[i32; P]) -> bool {
         let mut a = Packing {
             packer: self,
             counts,
@@ -121,31 +144,46 @@ impl Packer {
                 a.available[i][p] = a.available[i + 1][p] + ((stat.eligible >> p) & 1) as i32;
             }
         }
-        a.place(0, self.total_lines)
+        a.place::<FREE>(0, self.total_lines, slack)
     }
 }
 
 impl Packing<'_> {
-    fn place(&mut self, i: usize, need: i32) -> bool {
+    fn place<const FREE: bool>(&mut self, i: usize, need: i32, slack: &[i32; P]) -> bool {
         if i == self.len {
-            return need == 0;
+            return need == 0 || (FREE && (0..P).all(|p| self.left[p] <= slack[p]));
         }
-        if need < self.min[i] || need > self.max[i] {
+        if need < self.min[i] || (!FREE && need > self.max[i]) {
             return false;
         }
         let k = self.order[i];
         let r = self.counts[k];
         let mut eligible = self.packer.stats[k].eligible;
         let mut required = 0;
+        let mut optional_lines = 0;
+        let mut minimum = if FREE { 0 } else { need };
         for p in 0..P {
-            if self.left[p] > self.available[i][p] {
+            let least = if FREE {
+                (self.left[p] - slack[p]).max(0)
+            } else {
+                self.left[p]
+            };
+            if FREE {
+                minimum += least;
+            }
+            if least > self.available[i][p] {
                 return false;
             }
             if self.left[p] == 0 {
                 eligible &= !(1 << p);
-            } else if self.left[p] > self.available[i + 1][p] {
+            } else if least > self.available[i + 1][p] {
                 required |= 1 << p;
+            } else if FREE && least == 0 {
+                optional_lines |= 1 << p;
             }
+        }
+        if FREE && minimum > self.max[i] {
+            return false;
         }
         // Enumerate every subset containing the forced lines, including
         // single-roll stats. Hall's condition on all supersets of the new
@@ -156,20 +194,28 @@ impl Packing<'_> {
             let mask = required | sub;
             let n = mask.count_ones() as i32;
             let ups = r - n;
+            let extra = mask & optional_lines;
             if n > 0
                 && ups >= 0
                 && need - n >= self.min[i + 1]
-                && need - n <= self.max[i + 1]
+                && minimum - n + extra.count_ones() as i32 <= self.max[i + 1]
                 && (ups == 0 || self.reserve(mask, ups))
             {
-                for p in 0..P {
-                    self.left[p] -= ((mask >> p) & 1) as i32;
-                }
-                if self.place(i + 1, need - n) {
-                    return true;
-                }
-                for p in 0..P {
-                    self.left[p] += ((mask >> p) & 1) as i32;
+                // capU assumes minimum lines. Each extra line displaces one
+                // upgrade on its own piece and in every superset containing it.
+                if !FREE || self.reserve_lines(extra) {
+                    for p in 0..P {
+                        self.left[p] -= ((mask >> p) & 1) as i32;
+                    }
+                    if self.place::<FREE>(i + 1, need - n, slack) {
+                        return true;
+                    }
+                    for p in 0..P {
+                        self.left[p] += ((mask >> p) & 1) as i32;
+                        if FREE && extra & (1 << p) != 0 {
+                            self.adjust(1 << p, -1);
+                        }
+                    }
                 }
                 if ups > 0 {
                     self.adjust(mask, -ups);
@@ -180,6 +226,23 @@ impl Packing<'_> {
             }
             sub = (sub - 1) & optional;
         }
+    }
+
+    fn reserve_lines(&mut self, extra: usize) -> bool {
+        let mut left = extra;
+        while left != 0 {
+            let bit = left & left.wrapping_neg();
+            if !self.reserve(bit, 1) {
+                let mut undo = extra ^ left;
+                while undo != 0 {
+                    self.adjust(undo & undo.wrapping_neg(), -1);
+                    undo &= undo - 1;
+                }
+                return false;
+            }
+            left ^= bit;
+        }
+        true
     }
 
     fn reserve(&mut self, mask: usize, ups: i32) -> bool {
@@ -202,15 +265,20 @@ impl Packing<'_> {
     }
 }
 
+#[derive(Default)]
+struct Limits {
+    caps: [(usize, i32); 30],
+    num_caps: usize,
+    remaining: i32,
+    max_crit: i32,
+}
+
 struct Search {
     score: Score,
     packer: Packer,
     groups: [Group; N],
     g: usize,
-    caps: [(usize, i32); 30],
-    num_caps: usize,
-    remaining: i32,
-    max_crit: i32,
+    limits: Limits,
     cr: usize,
     cd: usize,
     hint: i32,
@@ -251,9 +319,25 @@ impl Search {
     }
 
     fn can_beat(&mut self, budget: i32) -> bool {
-        let total = budget.min(self.max_crit);
-        let lo = 0.max(total - self.packer.stats[self.cd].max);
-        let hi = total.min(self.packer.stats[self.cr].max);
+        self.crit_bound(
+            budget.min(self.limits.max_crit),
+            0,
+            self.packer.stats[self.cr].max,
+            self.packer.stats[self.cd].max,
+            false,
+        )
+    }
+
+    fn crit_bound(
+        &mut self,
+        total: i32,
+        min_cr: i32,
+        max_cr: i32,
+        max_cd: i32,
+        concave: bool,
+    ) -> bool {
+        let lo = min_cr.max(total - max_cd);
+        let hi = total.min(max_cr);
         if lo > hi {
             return false;
         }
@@ -272,20 +356,38 @@ impl Search {
             c.search.hint = lo;
             return true;
         }
+        if concave {
+            let (mut l, mut h) = (lo, hi);
+            while l < h {
+                let mid = (l + h) / 2;
+                let a = c.search.pair(mid, total - mid);
+                if a.can_beat(c.threshold) {
+                    c.search.hint = mid;
+                    return true;
+                }
+                let b = c.search.pair(mid + 1, total - mid - 1);
+                if b.can_beat(c.threshold) {
+                    c.search.hint = mid + 1;
+                    return true;
+                }
+                if b.deficit < a.deficit - 1e-9
+                    || (b.deficit <= a.deficit + 1e-9 && b.total > a.total)
+                {
+                    l = mid + 1;
+                } else {
+                    h = mid;
+                }
+            }
+            c.skip = -1;
+            return c.probe::<true>(l);
+        }
         c.visit::<true>(lo, hi)
     }
 
     fn leaf(&mut self, total: i32) {
-        let lo = 0.max(total - self.packer.stats[self.cd].max);
-        let hi = total.min(self.packer.stats[self.cr].max);
-        let mut feasible = 0u32;
-        for cr in lo..=hi {
-            self.current[self.cr] = cr;
-            self.current[self.cd] = total - cr;
-            if self.packer.fits(&self.current) {
-                feasible |= 1 << cr;
-            }
-        }
+        let feasible = self
+            .packer
+            .crit_splits(&mut self.current, self.cr, self.cd, total);
         if feasible == 0 {
             return;
         }
@@ -395,17 +497,17 @@ struct Bounds {
     hi: Counts,
 }
 
-impl Search {
-    fn simplex(&self, b: &mut Bounds) -> bool {
+impl Limits {
+    fn simplex(&self, g: usize, b: &mut Bounds) -> bool {
         let min = self.remaining - self.max_crit;
         for _ in 0..2 {
-            let low: i32 = b.lo[..self.g].iter().sum();
-            let high: i32 = b.hi[..self.g].iter().sum();
+            let low: i32 = b.lo[..g].iter().sum();
+            let high: i32 = b.hi[..g].iter().sum();
             if low > self.remaining || high < min {
                 return false;
             }
             let mut changed = false;
-            for i in 0..self.g {
+            for i in 0..g {
                 let lo = b.lo[i].max(min - high + b.hi[i]);
                 let hi = b.hi[i].min(self.remaining - low + b.lo[i]);
                 if lo > hi {
@@ -422,13 +524,13 @@ impl Search {
         true
     }
 
-    fn tighten(&self, b: &mut Bounds) -> bool {
-        if !self.simplex(b) {
+    fn tighten(&self, g: usize, b: &mut Bounds) -> bool {
+        if !self.simplex(g, b) {
             return false;
         }
         for &(mask, cap) in &self.caps[..self.num_caps] {
             let mut slack = cap;
-            for i in 0..self.g {
+            for i in 0..g {
                 if mask & (1 << i) != 0 {
                     slack -= b.lo[i];
                 }
@@ -436,15 +538,17 @@ impl Search {
             if slack < 0 {
                 return false;
             }
-            for i in 0..self.g {
+            for i in 0..g {
                 if mask & (1 << i) != 0 {
                     b.hi[i] = b.hi[i].min(slack + b.lo[i]);
                 }
             }
         }
-        self.simplex(b)
+        self.simplex(g, b)
     }
+}
 
+impl Search {
     fn expand(&mut self, i: usize, rolls: &Counts, crit: i32) {
         if i == self.g {
             return self.leaf(crit);
@@ -467,10 +571,10 @@ impl Search {
     }
 
     fn branch(&mut self, mut b: Bounds) {
-        if !self.tighten(&mut b) {
+        if !self.limits.tighten(self.g, &mut b) {
             return;
         }
-        let mut crit = self.remaining;
+        let mut crit = self.limits.remaining;
         let mut widest = 0;
         let mut split = 0;
         for i in 0..self.g {
@@ -482,7 +586,7 @@ impl Search {
             }
         }
         if widest == 0 {
-            if (0..=self.max_crit).contains(&crit) {
+            if (0..=self.limits.max_crit).contains(&crit) {
                 self.expand(0, &b.lo, crit);
             }
             return;
@@ -518,9 +622,7 @@ impl Search {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn uniform(score: Score) -> bool {
-    let a = &mut *(&raw mut INPUT);
+unsafe fn read_packer(a: &[f64]) -> Packer {
     let mut packer = Packer {
         stats: [Stat::default(); N],
         m: a[0] as usize,
@@ -528,7 +630,7 @@ pub unsafe extern "C" fn uniform(score: Score) -> bool {
         total_lines: a[9] as i32,
         capacity: core::array::from_fn(|i| a[15 + i] as i32),
     };
-    let mut current = [0; N];
+
     for k in 0..packer.m {
         let j = 47 + 5 * k;
         let col = a[j] as i32;
@@ -547,8 +649,20 @@ pub unsafe extern "C" fn uniform(score: Score) -> bool {
         let min = a.as_ptr().add(240).cast::<u8>().add(31 * k);
         core::ptr::copy_nonoverlapping(min, stat.min_lines.as_mut_ptr(), 31);
         packer.stats[k] = stat;
-        current[k] = a[j + 4] as i32;
     }
+    packer
+}
+
+fn read_limits(a: &[f64]) -> Limits {
+    Limits {
+        remaining: a[4] as i32,
+        num_caps: a[8] as usize,
+        caps: core::array::from_fn(|i| (a[157 + 2 * i] as usize, a[158 + 2 * i] as i32)),
+        max_crit: a[227] as i32,
+    }
+}
+
+unsafe fn read_search(a: &[f64], score: Score) -> (Search, Bounds) {
     let mut root = Bounds::default();
     let g = a[1] as usize;
     let mut groups = [Group::default(); N];
@@ -563,26 +677,30 @@ pub unsafe extern "C" fn uniform(score: Score) -> bool {
         root.lo[i] = a[j + 4] as i32;
         root.hi[i] = a[j + 5] as i32;
     }
-    let mut search = Search {
+    let search = Search {
         score,
-        packer,
+        packer: read_packer(a),
         groups,
         g,
-        current,
+        current: core::array::from_fn(|k| a[51 + 5 * k] as i32),
         cr: a[2] as usize,
         cd: a[3] as usize,
-        remaining: a[4] as i32,
+        limits: read_limits(a),
         hint: a[5] as i32,
         incumbent: Value {
             total: a[6],
             deficit: a[7],
         },
-        num_caps: a[8] as usize,
-        caps: core::array::from_fn(|i| (a[157 + 2 * i] as usize, a[158 + 2 * i] as i32)),
-        max_crit: a[227] as i32,
         best: [0; N],
         found: false,
     };
+    (search, root)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn uniform(score: Score) -> bool {
+    let a = &mut *(&raw mut INPUT);
+    let (mut search, root) = read_search(a, score);
     search.branch(root);
     if search.found {
         for i in 0..search.packer.m {

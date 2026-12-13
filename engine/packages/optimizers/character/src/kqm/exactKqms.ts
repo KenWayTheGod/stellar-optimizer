@@ -37,7 +37,6 @@ export function solveKqmsExact(
 ): { rolls: KqmRolls; score: KqmScore; mains: KqmMains } | undefined {
   const {
     problem,
-    mains,
     budget,
     rollVals,
     caps,
@@ -59,31 +58,11 @@ export function solveKqmsExact(
   const constraintMask = analysis ? analysis.constraintMask : damageMask
   const activeMask = damageMask | constraintMask
 
-  let fixedEr = 0
-  let erFixed = false
-  if (
+  const erFixed =
     erMono &&
     !(damageMask & ER_BIT) &&
     (constraintMask === ER_BIT || constraintMask === 0)
-  ) {
-    erFixed = true
-    if (constraintMask === ER_BIT && caps.enerRech_ > 0) {
-      fixedEr = minErRollsForConstraint(
-        problem,
-        baseStats,
-        problem.columnOf('enerRech_'),
-        rollVals[ER_IDX],
-        Math.min(budget, caps.enerRech_)
-      )
-    }
-  }
-
-  const workBase = new Float64Array(baseStats)
-  if (fixedEr > 0) {
-    const c = problem.columnOf('enerRech_')
-    if (c >= 0) workBase[c] += fixedEr * rollVals[ER_IDX]
-  }
-  const remBudget = budget - fixedEr
+  const fixEr = erFixed && constraintMask === ER_BIT && caps.enerRech_ > 0
 
   const activeSubs: number[] = []
   for (let j = 0; j < allSubstatKeys.length; j++) {
@@ -142,6 +121,37 @@ export function solveKqmsExact(
     groups.push({ pctIdx: j, flatIdx, capPct, capTotal: capPct + capFlat })
   }
 
+  const canBranchKqms = outerMono && (crMono || useInnerCrit)
+  if (problem.kqms) {
+    const best = problem.kqms.exact(
+      plan,
+      groups,
+      critOpt,
+      crMono,
+      canBranchKqms,
+      fixEr && problem.mins.length > 0,
+      cutoff,
+      screened
+    )
+    return best ? finishExact(plan, sets, mainValues, best) : undefined
+  }
+
+  const fixedEr = fixEr
+    ? minErRollsForConstraint(
+        problem,
+        baseStats,
+        problem.columnOf('enerRech_'),
+        rollVals[ER_IDX],
+        Math.min(budget, caps.enerRech_)
+      )
+    : 0
+  const workBase = new Float64Array(baseStats)
+  if (fixedEr > 0) {
+    const c = problem.columnOf('enerRech_')
+    if (c >= 0) workBase[c] += fixedEr * rollVals[ER_IDX]
+  }
+  const remBudget = budget - fixedEr
+
   const g = groups.length
   const maxCrit = critOpt ? critOpt.maxCr + critOpt.maxCd : 0
   let totalCapAll = maxCrit
@@ -166,8 +176,6 @@ export function solveKqmsExact(
     if (cP >= 0) evalStats[cP] = workBase[cP] + rPct * gSteps[idx][0]
     if (cF >= 0) evalStats[cF] = workBase[cF] + rFlat * gSteps[idx][1]
   }
-
-  const canBranchKqms = outerMono && (crMono || useInnerCrit)
 
   if (cutoff && canBranchKqms) {
     for (let i = 0; i < g; i++)
@@ -322,8 +330,16 @@ export function solveKqmsExact(
     dfs(0, targetSum)
   }
 
-  if (!hasOwnBest) return undefined
+  return hasOwnBest ? finishExact(plan, sets, mainValues, bestRolls) : undefined
+}
 
+function finishExact(
+  plan: Allocation,
+  sets: KqmSets,
+  mainValues: KqmMainValues,
+  bestRolls: Int32Array | Float64Array
+) {
+  const { problem, budget, caps, mains } = plan
   let placed = 0
   for (let j = 0; j < bestRolls.length; j++) placed += bestRolls[j]
   let leftover = budget - placed

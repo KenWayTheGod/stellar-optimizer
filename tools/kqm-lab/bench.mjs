@@ -86,7 +86,12 @@ const config = {
       setup(b) {
         if (mode === 'production') {
           // Compare just the exact traversal, keeping the scorer and screening identical.
-          if (!process.env.POOL && process.env.UNIFORM)
+          if (process.env.MIXED === 'js')
+            b.onLoad({ filter: /wasmScore\.ts$/ }, ({ path }) => ({
+              loader: 'ts',
+              contents: readFileSync(path, 'utf8').replace('runtime?.mixedTier', 'undefined'),
+            }))
+          if (!process.env.POOL && (process.env.UNIFORM || process.env.MIXED))
             b.onLoad({ filter: /exactTier\.ts$/ }, ({ path }) => ({
               loader: 'ts',
               contents: readFileSync(path, 'utf8')
@@ -99,8 +104,12 @@ const config = {
                   process.env.UNIFORM === 'js' ? 'false' : '$&'
                 )
                 .replace(
+                  'problem.mixedTier.search(',
+                  "globalThis.measure('rustMixed', problem.mixedTier.search,"
+                )
+                .replace(
                   'branch(loR0, hiR0, lo50, hi50)',
-                  "globalThis.measure(mixed ? 'mixed' : 'jsUniform', branch, loR0, hiR0, lo50, hi50)"
+                  "globalThis.measure(mixed ? 'jsMixed' : 'jsUniform', branch, loR0, hiR0, lo50, hi50)"
                 ),
             }))
           b.onLoad({ filter: /wasmScreen\.ts$/ }, ({ path }) => ({
@@ -387,6 +396,8 @@ for (let i = 0; i < Number(count); i++) {
     throw Error('Missing tier screen instrumentation')
   if (!pool && (!stats.searchSet || !stats.buildKqmProblem))
     throw Error('Missing stage instrumentation')
+  if (process.env.MIXED && !stats[process.env.MIXED === 'js' ? 'jsMixed' : 'rustMixed'])
+    throw Error('No mixed traversal measured')
   if (process.env.CHECK && !lab.checked) throw Error('No comparisons performed')
   if (process.env.EXPECT && process.env.EXPECT !== hash)
     throw Error('Result changed to ' + hash)

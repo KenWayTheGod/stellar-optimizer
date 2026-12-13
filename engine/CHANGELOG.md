@@ -3,6 +3,9 @@
 Newest first. One line per change: `- <local time with offset> · <commit> · <scope>: <summary>`.
 See AGENTS.md for the rules.
 
+- 2026-12-12 18:50 -05:00 · pending · optimizers/character: Run KQMS screening, refinement, exact branch-and-bound and exhaustive allocation in Rust with the shared Wasm scorer.
+- 2026-12-12 18:35 -05:00 · pending · optimizers/character: Run budgeted non-monotone KQM enumeration and scoring in Wasm for uniform and mixed rarities, including Custom line splits and roll limits.
+- 2026-12-12 18:10 -05:00 · pending · optimizers/character: Run fixed-line KQM mixed-rarity exact branch-and-bound and ER frontier probes with the shared Wasm scorer.
 - 2026-12-12 06:33 -05:00 · pending · optimizers/character: Screen eligible KQM tier rolls in Rust using each problem's WebAssembly scorer.
 - 2026-12-12 06:10 -05:00 · pending · optimizers/kqm: Build a numeric formula graph for exact analysis and WebAssembly scoring with a JavaScript fallback.
 - 2026-12-12 01:20 -05:00 · 50d81e88 · optimizers/kqm: Share a logical CPU budget between builders and search workers with memory-aware Auto, Performance and Custom modes (browser timings unmeasured).
