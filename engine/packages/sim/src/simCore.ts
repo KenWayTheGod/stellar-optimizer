@@ -1,9 +1,12 @@
 import type { CharacterKey } from '@genshin-optimizer/gi/consts'
 import { getCharStat } from '@genshin-optimizer/gi/stats'
+import { setReader } from './gear/replayHits'
 import { gearEffects } from './gearEffects'
 import { NORMAL_START_DELAYS } from './normalDelays'
 import type { RotationAction } from './parse'
 import { refKey, rotationAttacks, sameRef } from './rotationAttacks'
+import { type ContextMethods, createContextReader } from './simContext'
+import { hitListeners } from './simHitListeners'
 import type { SimSnapshots } from './simSnapshots'
 import type { SimTimeline } from './simTimeline'
 import type { SimulationRequest } from './simulate'
@@ -26,6 +29,8 @@ export function createSimCore(
     members,
     normalStrings,
     random,
+    reuseContexts,
+    compactContexts,
     sacrificial,
     sacrificialRandom,
     swapFrames,
@@ -39,6 +44,8 @@ export function createSimCore(
     members: SimulationRequest['members']
     normalStrings: SimulationRequest['normalStrings']
     random: NonNullable<SimulationRequest['random']>
+    reuseContexts?: boolean
+    compactContexts?: boolean
     sacrificial: NonNullable<SimulationRequest['sacrificial']>
     sacrificialRandom: NonNullable<SimulationRequest['sacrificialRandom']>
     swapFrames: NonNullable<SimulationRequest['swapFrames']>
@@ -46,7 +53,6 @@ export function createSimCore(
   }
 ) {
   const {
-    actionModifierAt,
     actionModifiers,
     addWindow,
     characterFrameAt,
@@ -77,17 +83,14 @@ export function createSimCore(
     windowsByRef,
   } = timeline
   const { calculateAt, snapshotAt } = snapshots
+  const listeners = hitListeners(members, kits, compactContexts)
 
   let enemyFrozenUntil = 0
   let constructsSpawned = 0
-  /**
-   * The context of a kit's `nightsoul` (its points and blessing) and `onNightsoulConsume`. Those
-   * read the frame and constellations, and the Nightsoul poll calls them for every Natlan member on
-   * every frame, so the full context (its hundred functions) is made only if a hook reads more
-   */
+  // The per-frame Nightsoul poll usually needs only time and constellations.
+  const constellation = (ck: CharacterKey) => constellations[ck] ?? 0
   const nightsoulCtx = (t: number, actor: CharacterKey): SimContext => {
     let full: SimContext | undefined
-    const constellation = (ck: CharacterKey) => constellations[ck] ?? 0
     return new Proxy({} as SimContext, {
       get: (_, key) =>
         key === 'now'
@@ -224,7 +227,7 @@ export function createSimCore(
         element: 'physical',
         label: change.kind === 'drain' ? 'Tracked HP drain' : 'Tracked HP heal',
       })
-    for (const member of members)
+    for (const member of listeners.hp)
       kits[member]?.onHpChange?.(ctxAt(t, member), states.get(member), change)
   }
   const healAt = (
@@ -247,91 +250,87 @@ export function createSimCore(
       party,
     })
   }
-  const ctxAt = (t: number, actor: CharacterKey): SimContext => ({
-    now: t,
-    onField: live.onField,
-    healthTracked: !!live.health,
-    damageTracked: !!calculate?.damage,
-    calculate: (member, path) => calculateAt(t, member, path),
-    snapshot: (member = actor) => snapshotAt(t, member),
-    hpRatio: (member) => {
+  const sets = setReader(gear, compactContexts)
+  const methods: ContextMethods = {
+    calculate: (t) => (member, path) => calculateAt(t, member, path),
+    snapshot:
+      (t, actor) =>
+      (member = actor) =>
+        snapshotAt(t, member),
+    hpRatio: (t) => (member) => {
       live.healthFrame = t
       return live.health?.ratio(member)
     },
-    drainHp(member, fraction, threshold = 0) {
-      if (!live.health) return 0
-      live.healthFrame = t
-      const result = live.health.drain(member, fraction, threshold)
-      hpChanged(t, {
-        ...result,
-        source: actor,
-        characterKey: member,
-        kind: 'drain',
-        party: false,
-      })
-      return result.amount
-    },
-    healPercent(source, fraction, targets = members) {
-      // (a heal event for what heals trigger, as kit heals are: Tidal Shadow, Dialogues; no sheet
-      // node, so it heals nothing itself: the tracked HP below does)
-      ctxAt(t, source).hit(0, {
-        characterKey: source,
-        path: ['_heal', '_percent'],
-        tag: 'other',
-        element: 'physical',
-        healTargets: [...targets],
-        label: 'Heal (Max HP %)',
-      })
-      for (const member of targets) {
-        const max = calculateAt(t, member, ['total', 'hp'])
-        if (max) healAt(t, source, member, max * fraction, targets.length > 1)
-      }
-    },
-    members,
-    moonsign,
-    random,
-    moondrifts: reactions?.moondriftsAt?.(t) ?? 0,
-    get dew() {
+    drainHp:
+      (t, actor) =>
+      (member, fraction, threshold = 0) => {
+        if (!live.health) return 0
+        live.healthFrame = t
+        const result = live.health.drain(member, fraction, threshold)
+        hpChanged(t, {
+          ...result,
+          source: actor,
+          characterKey: member,
+          kind: 'drain',
+          party: false,
+        })
+        return result.amount
+      },
+    healPercent:
+      (t) =>
+      (source, fraction, targets = members) => {
+        // (a heal event for what heals trigger, as kit heals are: Tidal Shadow, Dialogues; no sheet
+        // node, so it heals nothing itself: the tracked HP below does)
+        ctxAt(t, source).hit(0, {
+          characterKey: source,
+          path: ['_heal', '_percent'],
+          tag: 'other',
+          element: 'physical',
+          healTargets: [...targets],
+          label: 'Heal (Max HP %)',
+        })
+        for (const member of targets) {
+          const max = calculateAt(t, member, ['total', 'hp'])
+          if (max) healAt(t, source, member, max * fraction, targets.length > 1)
+        }
+      },
+    dew(t) {
       return reactions?.dewAt?.(t) ?? 0
     },
-    consumeDew(amount) {
+    consumeDew: (t) => (amount) => {
       return reactions?.consumeDewAt?.(t, amount) ?? 0
     },
-    addMoonridgeDew() {
+    addMoonridgeDew: () => () => {
       reactions?.addMoonridgeDew?.()
     },
-    inNightsoul: (member) => inNightsoulAt(member, t),
-    boostDew(duration, rate) {
+    inNightsoul: (t) => (member) => inNightsoulAt(member, t),
+    boostDew: (t) => (duration, rate) => {
       reactions?.boostDew?.(t, t + duration, rate)
     },
-    endDewBoost() {
+    endDewBoost: (t) => () => {
       reactions?.endDewBoost?.(t)
     },
-    ruptureDendroCores() {
+    ruptureDendroCores: (t, actor) => () => {
       reactions?.ruptureCores?.(ctxAt(t, actor))
     },
-    suppressCores(duration) {
+    suppressCores: (t) => (duration) => {
       return reactions?.suppressCores?.(t, duration) ?? 0
     },
-    holdPolestarField: (duration) =>
+    holdPolestarField: (t, actor) => (duration) =>
       reactions?.holdPolestarField?.(ctxAt(t, actor), t + duration),
-    triggerHarmony() {
+    triggerHarmony: (t, actor) => () => {
       reactions?.triggerForcedHarmony?.(ctxAt(t, actor), actor, (mHit) =>
         land({ ...mHit, onField: live.onField })
       )
     },
-    get isBurning() {
+    isBurning(t) {
       return reactions?.burningAt?.(t) ?? false
     },
-    get isFrozen() {
+    isFrozen(t) {
       return reactions?.frozenAt?.(t) ?? false
     },
-    radiance: reactions?.radianceAt?.(t),
-    hasStellarSwirl:
-      reactions?.stellarSwirlAt?.(t) ?? reactions?.radianceAt?.(t) === 'swirl',
-    constellation: (ck) => constellations[ck] ?? 0,
-    partyCount: (el) => members.filter((m) => elements[m] === el).length,
-    normalSequence(length, count) {
+    partyCount: () => (el) => members.filter((m) => elements[m] === el).length,
+    normalSequence: (_t, actor) => (length, count) => {
       normalStrings?.(actor, length)
       if (count > length)
         notes.add(
@@ -341,22 +340,7 @@ export function createSimCore(
       live.normalCounter = (first + count) % length
       return first
     },
-    target,
-    swapFrames,
-    attackSpeed: speedWindows
-      .filter(
-        (w) =>
-          (w.path[1] === '_attackSpeed' ||
-            (w.path[1] === '_selfAttackSpeed' && w.owner === actor)) &&
-          w.start <= t &&
-          t < w.end &&
-          (!w.recipient || w.recipient === actor)
-      )
-      .reduce(
-        (total, w) => total + Number(w.value),
-        actionModifierAt('attackSpeed', actor, t)
-      ),
-    normalAttackSpeed: (continuing) =>
+    normalAttackSpeed: (t, actor) => (continuing) =>
       ctxAt(t, actor).attackSpeed +
       // (a weapon's Normal Attack SPD: its wielder's, or each recipient's)
       speedWindows
@@ -379,7 +363,7 @@ export function createSimCore(
           ) ?? 0),
         0
       ),
-    normalAnimationDelay: (member, kind) =>
+    normalAnimationDelay: (t) => (member, kind) =>
       kits[member]?.normalAnimationDelay?.(
         ctxAt(t, member),
         states.get(member),
@@ -387,16 +371,16 @@ export function createSimCore(
       ) ??
       NORMAL_START_DELAYS[member]?.[kind === 'xingqiu' ? 0 : 1] ??
       0,
-    absorb: (priority, opts) => {
+    absorb: (t) => (priority, opts) => {
       if (!opts?.player) return reactions?.absorbAt?.(t, priority)
       // (gcsim's AbsorbCheck: for each element in turn, the enemy's aura, then the player's)
       return (priority ?? ['pyro', 'hydro', 'electro', 'cryo']).find(
         (e) => reactions?.absorbAt?.(t, [e]) === e || playerAura(e, t) > 1e-9
       )
     },
-    selfInfuse: (element, durability, frames) =>
+    selfInfuse: (t) => (element, durability, frames) =>
       selfInfuse(element, durability, frames, t),
-    nightsoulBurst() {
+    nightsoulBurst: (t, actor) => () => {
       push(t, () => {
         hits.push({
           t,
@@ -411,7 +395,7 @@ export function createSimCore(
           kits[m]?.onNightsoulBurst?.(ctxAt(t, m), states.get(m))
       })
     },
-    get teamNightsoul() {
+    teamNightsoul(t) {
       return members.reduce(
         (total, m) =>
           total +
@@ -419,23 +403,23 @@ export function createSimCore(
         0
       )
     },
-    hasBuff: (owner, path) =>
+    hasBuff: (t) => (owner, path) =>
       (windowsByRef.get(refKey({ owner, path })) ?? []).some(
         (w) => w.value !== '' && w.start <= t && t < w.end
       ),
-    constructs: constructs.filter((x) => x.end > t).length,
-    constructsSpawned,
-    construct: (duration, { kind, replace = true } = {}) => {
-      if (kind && replace)
-        for (let i = constructs.length - 1; i >= 0; i--)
-          if (constructs[i].kind === kind && constructs[i].end > t) {
-            constructs[i].end = t
-            break
-          }
-      constructs.push({ end: t + duration, kind })
-      constructsSpawned++
-    },
-    hit(delay, h) {
+    construct:
+      (t) =>
+      (duration, { kind, replace = true } = {}) => {
+        if (kind && replace)
+          for (let i = constructs.length - 1; i >= 0; i--)
+            if (constructs[i].kind === kind && constructs[i].end > t) {
+              constructs[i].end = t
+              break
+            }
+        constructs.push({ end: t + duration, kind })
+        constructsSpawned++
+      },
+    hit: (t, actor) => (delay, h) => {
       const at = t + Math.max(0, delay)
       const characterKey = h.characterKey ?? actor
       const hit: SimHit = { ...h, characterKey, t: at, onField: live.onField }
@@ -452,7 +436,7 @@ export function createSimCore(
         else capture()
       }
       if (hit.contributors?.length)
-        for (const m of members)
+        for (const m of listeners.snapshot)
           kits[m]?.onReactionSnapshot?.(ctxAt(t, m), states.get(m), hit)
       push(
         at,
@@ -460,7 +444,7 @@ export function createSimCore(
         delay <= 0 && live.processingT === at ? -1 : 2
       )
     },
-    buff(owner, path, value, delay, duration, options) {
+    buff: (t) => (owner, path, value, delay, duration, options) => {
       const start = t + Math.max(0, delay)
       const { snapshotDelay, ...opts } =
         typeof options === 'number' ? { max: options } : (options ?? {})
@@ -482,11 +466,11 @@ export function createSimCore(
       if (at > t) push(at, capture)
       else capture()
     },
-    state: (owner, path, value, snapshot) =>
+    state: (t) => (owner, path, value, snapshot) =>
       setState(t, owner, path, value, snapshot),
-    resource: (owner, name, value, display) =>
+    resource: (t) => (owner, name, value, display) =>
       setResource(t, owner, name, value, display),
-    infuse(element, delay, duration, recipient) {
+    infuse: (t, actor) => (element, delay, duration, recipient) => {
       const start = t + Math.max(0, delay)
       infusions.push({
         element,
@@ -500,7 +484,7 @@ export function createSimCore(
           : undefined,
       })
     },
-    atEnemy(delay, fn) {
+    atEnemy: (t, actor) => (delay, fn) => {
       if (delay <= 0) return fn(ctxAt(t, actor))
       const task = { end: t + delay }
       enemyTasks.add(task)
@@ -517,7 +501,7 @@ export function createSimCore(
       const first = task.end
       push(first, () => run(first), 0)
     },
-    atCharacter(member, delay, fn) {
+    atCharacter: (t, actor) => (member, delay, fn) => {
       const task = { member, end: t + Math.max(0, delay) }
       characterTasks.add(task)
       const run = (frame: number) => {
@@ -532,87 +516,102 @@ export function createSimCore(
       const first = task.end
       push(first, () => run(first), 1)
     },
-    characterFrame: (member) => characterFrameAt(member, t),
-    at(delay, fn) {
+    characterFrame: (t) => (member) => characterFrameAt(member, t),
+    at: (t, actor) => (delay, fn) => {
       const at = t + Math.max(0, delay)
       // (same-frame tasks run in scheduling order: lower seq first)
       push(at, () => fn(ctxAt(at, actor)))
     },
-    setCooldown(key, frames, ck) {
+    setCooldown: (t, actor) => (key, frames, ck) => {
       cooldowns.set(
         `${ck ?? actor}.${key}`,
         t,
         cooldownFrames(key, frames, ck ?? actor, t)
       )
     },
-    spendCooldown(key, frames, ck) {
+    spendCooldown: (t, actor) => (key, frames, ck) => {
       cooldowns.spend(
         `${ck ?? actor}.${key}`,
         t,
         cooldownFrames(key, frames, ck ?? actor, t)
       )
     },
-    restartCooldown(key, frames, ck) {
+    restartCooldown: (t, actor) => (key, frames, ck) => {
       cooldowns.restart(
         `${ck ?? actor}.${key}`,
         t,
         cooldownFrames(key, frames, ck ?? actor, t)
       )
     },
-    cooldownReadyAt: (key, ck) => cooldowns.readyAt(`${ck ?? actor}.${key}`, t),
-    modifyCooldown(source, amount, duration, recipient = actor) {
-      actionModifiers.set(`${recipient}.cooldown.${source}`, {
-        type: 'cooldown',
-        recipient,
-        amount,
-        end: characterFrameAt(recipient, t) + duration,
-      })
-    },
-    modifyAttackSpeed(source, amount, duration, recipient = actor) {
-      actionModifiers.set(`${recipient}.attackSpeed.${source}`, {
-        type: 'attackSpeed',
-        recipient,
-        amount,
-        end: characterFrameAt(recipient, t) + duration,
-      })
-    },
-    reduceCooldown(key, frames, ck) {
+    cooldownReadyAt: (t, actor) => (key, ck) =>
+      cooldowns.readyAt(`${ck ?? actor}.${key}`, t),
+    modifyCooldown:
+      (t, actor) =>
+      (source, amount, duration, recipient = actor) => {
+        actionModifiers.set(`${recipient}.cooldown.${source}`, {
+          type: 'cooldown',
+          recipient,
+          amount,
+          end: characterFrameAt(recipient, t) + duration,
+        })
+      },
+    modifyAttackSpeed:
+      (t, actor) =>
+      (source, amount, duration, recipient = actor) => {
+        actionModifiers.set(`${recipient}.attackSpeed.${source}`, {
+          type: 'attackSpeed',
+          recipient,
+          amount,
+          end: characterFrameAt(recipient, t) + duration,
+        })
+      },
+    reduceCooldown: (t, actor) => (key, frames, ck) => {
       for (const linked of linkedCooldowns(ck ?? actor, key, t))
         cooldowns.reduce(`${ck ?? actor}.${linked}`, t, frames)
     },
-    resetCooldown: (key, count, ck) => {
+    resetCooldown: (t, actor) => (key, count, ck) => {
       for (const linked of linkedCooldowns(ck ?? actor, key, t))
         cooldowns.reset(`${ck ?? actor}.${linked}`, t, count)
     },
-    takeShards: (arrive) => gearFx.takeShards(ctxAt(t, actor), actor, arrive),
-    consumeNightsoul(amount, member = actor) {
-      if (amount <= 0) return
-      reportedConsumption.set(
-        member,
-        (reportedConsumption.get(member) ?? 0) + amount
-      )
-      if (member === live.onField) codexConsumed(member, t)
-      for (const recipient of members)
-        kits[recipient]?.onNightsoulConsume?.(
-          ctxAt(t, recipient),
-          states.get(recipient),
+    takeShards: (t, actor) => (arrive) =>
+      gearFx.takeShards(ctxAt(t, actor), actor, arrive),
+    consumeNightsoul:
+      (t, actor) =>
+      (amount, member = actor) => {
+        if (amount <= 0) return
+        reportedConsumption.set(
           member,
-          amount
+          (reportedConsumption.get(member) ?? 0) + amount
         )
-    },
-    // (a KQM candidate set counts as worn for the per-hit set states: Blizzard Strayer…)
-    sets: (ck) => ({
-      ...Object.fromEntries(
-        (gear[ck]?.candidates?.sets ?? []).map((set) => [set, 4])
-      ),
-      ...(gear[ck]?.sets ?? {}),
-    }),
-    note: (text) => notes.add(text),
-    warn: (text) => {
+        if (member === live.onField) codexConsumed(member, t)
+        for (const recipient of members)
+          kits[recipient]?.onNightsoulConsume?.(
+            ctxAt(t, recipient),
+            states.get(recipient),
+            member,
+            amount
+          )
+      },
+    sets: () => sets,
+    note: () => (text) => notes.add(text),
+    warn: () => (text) => {
       if (!warnings.includes(text)) warnings.push(text)
     },
-  })
+  }
 
+  const ctxAt = createContextReader(
+    timeline,
+    calculate,
+    !!reuseContexts,
+    () => constructsSpawned,
+    { members, moonsign, random, constellation, target, swapFrames },
+    methods,
+    compactContexts
+  )
+
+  const dispatchGearHit = compactContexts
+    ? gearFx.replayHits(ctxAt)
+    : (hit: SimHit) => gearFx.onHit(ctxAt(hit.t, hit.characterKey), hit)
   const land = (hit: SimHit) => {
     // a party infusion on the on-field melee member's Physical attacks (the first one up)
     if (
@@ -692,17 +691,13 @@ export function createSimCore(
             healAt(hit.t, source, target, raw, targets.length > 1)
         }
       }
-      gearFx.onHit(ctxAt(hit.t, hit.characterKey), hit)
+      dispatchGearHit(hit)
       return
     }
     const index = hits.length - 1
-    for (const m of members)
+    for (const m of listeners.before)
       kits[m]?.onBeforeHit?.(ctxAt(hit.t, m), states.get(m), hit)
-    const damageListeners = members.filter(
-      (m) =>
-        kits[m]?.onDamage &&
-        (kits[m]?.observesDamage?.(ctxAt(hit.t, m), states.get(m), hit) ?? true)
-    )
+    const damageListeners = listeners.damageAt(hit, ctxAt, states)
     // Capture before hit-triggered buffs change. Reaction assignment is resolved below.
     const damageAttack =
       damageListeners.length && !hit.path[0].startsWith('_')
@@ -730,7 +725,7 @@ export function createSimCore(
             () => '__timeline__'
           )[hit.characterKey]?.[0]
         : undefined
-    for (const m of members) {
+    for (const m of listeners.hit) {
       const kit = kits[m]
       kit?.onHit?.(ctxAt(hit.t, m), states.get(m), hit, index)
     }
@@ -758,7 +753,7 @@ export function createSimCore(
       for (const m of damageListeners)
         kits[m]?.onDamage?.(ctxAt(hit.t, m), states.get(m), hit, outcomes)
     }
-    gearFx.onHit(ctxAt(hit.t, hit.characterKey), hit)
+    dispatchGearHit(hit)
     if (
       geoTeam &&
       geoResonance &&

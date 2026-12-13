@@ -45,6 +45,7 @@ export const stoicSymbols = (
       declare: () => {
         for (const k of holders) window(k, path, '1', 0, 0)
       },
+      hitKinds: ['heal'],
       onHit(ctx, hit) {
         if (hit.path[0] !== '_heal') return
         const healed = healedBy(hit, members, onFieldAt(hit.t))
@@ -290,6 +291,7 @@ export const sword3: WeaponModule[] = [
           bond.set(actor, maxHp ? 0.25 * maxHp : Number.NaN)
           mark(ctx, actor, 'gain')
         },
+        hitKinds: ['heal', 'bondOfLife'],
         onHit(ctx, hit) {
           const k = hit.characterKey
           if (

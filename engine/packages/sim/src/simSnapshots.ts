@@ -62,7 +62,7 @@ export function createSimSnapshots(
     known.read = hits.length
     return known.end
   }
-  const snapshotAt = (t: number, member: CharacterKey) => {
+  const indexSnapshot = () => {
     for (; windowsIndexed < windows.length; windowsIndexed++) {
       const w = windows[windowsIndexed]
       if (w.path[1]?.startsWith('_')) continue
@@ -79,10 +79,18 @@ export function createSimSnapshots(
     for (; hitsIndexed < hits.length - 1; hitsIndexed++)
       indexStates(hits[hitsIndexed])
     if (hits.length) indexStates(hits[hits.length - 1])
+  }
+  const readStates = (
+    t: number,
+    member: CharacterKey,
+    sheets?: ReadonlySet<string>
+  ) => {
     const states: { owner: SimBuffOwner; path: string[]; value: string }[] = []
+    const on: SimBuffWindow[] = []
     for (const refs of [windowRefs, stateRefs])
       for (const ref of refs.values()) {
-        const on: SimBuffWindow[] = []
+        if (sheets && !sheets.has(ref.path[0])) continue
+        on.length = 0
         for (const w of ref.windows)
           if (
             w.start <= t &&
@@ -96,11 +104,18 @@ export function createSimSnapshots(
           value: windowsValue(ref.path, on),
         })
       }
-    return { t, onField: live.onField, states }
+    return states
+  }
+  const snapshotAt = (t: number, member: CharacterKey) => {
+    indexSnapshot()
+    return { t, onField: live.onField, states: readStates(t, member) }
   }
   const calculateAt = (t: number, member: CharacterKey, path: string[]) => {
     if (!calculate) return undefined
-    return calculate(member, path, snapshotAt(t, member).states, live.onField)
+    indexSnapshot()
+    return calculate.fromSnapshot
+      ? calculate.fromSnapshot(member, path, live.onField, t, readStates)
+      : calculate(member, path, readStates(t, member), live.onField)
   }
 
   return {

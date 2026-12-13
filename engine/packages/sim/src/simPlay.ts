@@ -433,7 +433,8 @@ export function createSimPlay(
     for (const j of again.keys())
       play(again, j, r, opener, { next: again[j + 1] ?? list[i] })
     energy.waitFor(timeline, characterKey, action, actions, stalled)
-    const actCtx = ctxAt(live.now, characterKey)
+    // Kits and frame edits can spread the action context to override methods.
+    const actCtx = ctxAt(live.now, characterKey, true)
     // a mode or stance's version of the action has its own frame data and edits
     const variant = kit.variant?.(actCtx, states.get(characterKey), action)
     const frameKey = actionFrameKey(action, variant)

@@ -502,6 +502,18 @@ export type RotationCalculation = ((
   states: NonNullable<TeamOptAttack['states']>,
   onField: CharacterKey
 ) => number | undefined) & {
+  /** Synchronous stat lookup. Omit sheets to read every state on a cache miss. */
+  fromSnapshot?: (
+    member: CharacterKey,
+    path: string[],
+    onField: CharacterKey,
+    t: number,
+    readStates: (
+      t: number,
+      member: CharacterKey,
+      sheets?: ReadonlySet<string>
+    ) => NonNullable<TeamOptAttack['states']>
+  ) => number | undefined
   damage?: (
     characterKey: CharacterKey,
     attack: TeamOptAttack

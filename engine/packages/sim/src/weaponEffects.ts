@@ -120,7 +120,17 @@ export interface WeaponApi {
   onFieldAt: (t: number) => CharacterKey
 }
 
+export type WeaponHitKind =
+  | 'damage'
+  | 'reaction'
+  | 'heal'
+  | 'hpChange'
+  | 'bondOfLife'
+  | 'other'
+
 export interface WeaponHandlers {
+  /** An omitted restriction keeps custom listeners on every hit, including teammates' hits. */
+  hitKinds?: readonly WeaponHitKind[]
   /** Declare the conditionals it windows (they are off outside its windows) */
   declare?(): void
   onHit?(ctx: SimContext, hit: SimHit): void
@@ -132,6 +142,32 @@ export interface WeaponHandlers {
     ctx?: SimContext
   ): void
   end?(t: number): void
+}
+
+function triggerKinds(triggers: readonly WeaponTrigger[]) {
+  const kinds: WeaponHitKind[] = []
+  for (const { kind } of triggers) {
+    if (kind === 'hit') kinds.push('damage')
+    else if (kind === 'heals' || kind === 'healed') kinds.push('heal')
+    else if (kind === 'hpChange' || kind === 'reaction') kinds.push(kind)
+  }
+  return kinds
+}
+
+// Filter in module order, once per simulation. Each handler still tests all its live conditions.
+function replayListeners(handlers: readonly WeaponHandlers[]) {
+  const forKind = (kind: WeaponHitKind) =>
+    handlers.filter(
+      (h) => h.onHit && (!h.hitKinds || h.hitKinds.includes(kind))
+    )
+  return {
+    damage: forKind('damage'),
+    reaction: forKind('reaction'),
+    heal: forKind('heal'),
+    hpChange: forKind('hpChange'),
+    bondOfLife: forKind('bondOfLife'),
+    other: forKind('other'),
+  }
 }
 
 export interface WeaponModule {
@@ -242,7 +278,9 @@ export function weaponEffects(
     stack: WeaponApi['stack']
     ready: WeaponApi['ready']
   }
-): Required<WeaponHandlers> {
+): Required<Omit<WeaponHandlers, 'hitKinds'>> & {
+  replayListeners: () => ReturnType<typeof replayListeners>
+} {
   const fieldLog: [number, CharacterKey][] = [[0, start]]
   const onFieldAt = (t: number) => {
     let who = start
@@ -290,6 +328,7 @@ export function weaponEffects(
       )
   }
   return {
+    replayListeners: () => replayListeners(handlers),
     declare: () => handlers.forEach((h) => h.declare?.()),
     onHit: (ctx, hit) => handlers.forEach((h) => h.onHit?.(ctx, hit)),
     onAction: (ctx, actor, action) =>
@@ -363,6 +402,7 @@ function timedHandlers(
     else open(ctx, k, duration)
   }
   return {
+    hitKinds: triggerKinds(timed.on),
     declare: () => {
       for (const k of holders) window(k, path, timed.stacks ? '1' : value, 0, 0)
     },
@@ -434,6 +474,7 @@ function procHandlers(
       })
   }
   return {
+    hitKinds: wielders.length ? triggerKinds(proc.on) : [],
     onHit: (ctx, hit) => {
       for (const k of wielders)
         if (

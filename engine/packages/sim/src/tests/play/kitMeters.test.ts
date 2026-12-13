@@ -1,11 +1,16 @@
 import type { CharacterKey } from '@genshin-optimizer/gi/consts'
 import { getCharEle } from '@genshin-optimizer/gi/stats'
 import { describe, expect, it } from 'vitest'
+import { kitModels } from '../../kits'
 import { parseRotation } from '../../parse'
-import { simulateRotation } from '../../simulate'
+import { type SimulationRequest, simulateRotation } from '../../simulate'
 import type { SimResourceWindow } from '../../types'
 
-const run = (members: CharacterKey[], text: string, constellation = 0) =>
+const run = (
+  members: CharacterKey[],
+  text: string,
+  options: Pick<SimulationRequest, 'skipMeterSampling' | 'kits'> = {}
+) =>
   simulateRotation({
     rotation: parseRotation(
       text,
@@ -15,10 +20,11 @@ const run = (members: CharacterKey[], text: string, constellation = 0) =>
     elements: Object.fromEntries(
       members.map((m) => [m, getCharEle(m)])
     ) as never,
-    constellations: Object.fromEntries(members.map((m) => [m, constellation])),
+    constellations: Object.fromEntries(members.map((m) => [m, 0])),
     repeats: 1,
     keep: 'all',
     reactions: { onHit() {} },
+    ...options,
   })
 const meter = (
   sim: ReturnType<typeof run>,
@@ -31,6 +37,32 @@ const at = (windows: SimResourceWindow[], t: number) =>
   windows.find((w) => w.start <= t && t < w.end)?.value
 
 describe('kit meters on the timeline', () => {
+  it('keeps Nightsoul consumption and burst behavior when replay skips gauges', () => {
+    const members: CharacterKey[] = ['Mavuika', 'Xilonen']
+    const text = 'Mavuika Q E -> Xilonen E N2 -> Mavuika N3 W2'
+    const { resources, ...play } = run(members, text)
+    expect(
+      resources?.some(
+        (w) => w.name === 'Fighting Spirit' && w.value > 0 && w.value < 100
+      )
+    ).toBe(true)
+    expect(play.nightsoulSpans?.length).toBeGreaterThan(0)
+    expect(run(members, text, { skipMeterSampling: true })).toStrictEqual(play)
+  })
+
+  it('keeps custom kit meter callbacks even when replay skips built-in gauges', () => {
+    const sim = run(['Skirk'], 'Skirk E N2', {
+      skipMeterSampling: true,
+      kits: {
+        Skirk: {
+          ...kitModels.Skirk!,
+          meters: (ctx) => [{ name: 'Frame', value: ctx.now, max: 1000 }],
+        },
+      },
+    })
+    expect(at(meter(sim, 'Skirk', 'Frame'), 10)).toBe(10)
+  })
+
   it("Zibai's Phase Shift Radiance: 1 at the mode's entry, +1 every 6 frames, +5 a Normal Attack hit; the mode as a band", () => {
     const sim = run(['Zibai', 'Columbina'], 'Zibai E N3 N3 N3 N3 E N3 W1')
     const radiance = meter(sim, 'Zibai', 'Phase Shift Radiance')

@@ -134,6 +134,10 @@ export interface SimulationRequest {
   /** The members' artifact sets (pieces), for set effects the simulation plays (Thundering Fury) */
   gear?: Partial<Record<CharacterKey, SimGear>>
   calculate?: RotationCalculation
+  /** Built-in callbacks may share immutable contexts with identical captured values. */
+  reuseContexts?: boolean
+  /** Internal replays can skip per-frame display gauges. Gameplay polls Nightsoul separately. */
+  skipMeterSampling?: boolean
   random?: () => number
   sacrificialRandom?: () => number
   /** Disable Composed for the ER calculation that assumes no resets. */
@@ -208,6 +212,8 @@ function simulateWith(
     kits = kitModels,
     gear = {},
     calculate,
+    reuseContexts,
+    skipMeterSampling,
     swapFrames = 12,
     target = { radius: 2, distance: 2.4 },
     random = rotationRandom(0),
@@ -276,6 +282,8 @@ function simulateWith(
   const { calculateAt } = snapshots
   const core = createSimCore(timeline, snapshots, {
     calculate,
+    reuseContexts,
+    compactContexts: reuseContexts && kits === kitModels && !reactionsOption,
     constellations,
     elements,
     gear,
@@ -318,7 +326,8 @@ function simulateWith(
     )
     for (const member of members) live.health.ratio(member)
   }
-  sampleKitMeters(timeline, core, members, kits)
+  if (!skipMeterSampling || kits !== kitModels)
+    sampleKitMeters(timeline, core, members, kits)
   const player = createSimPlay(timeline, core, {
     energy: createEnergyPlan({ energyWaits, energySkills, energySkips }),
     frameData,

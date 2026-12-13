@@ -191,6 +191,7 @@ export const sword4: WeaponModule[] = [
             window(k, ['SplendorOfTranquilWaters', 'teamHpChange'], '1', 0, 0)
           }
         },
+        hitKinds: ['hpChange'],
         onHit(ctx, hit) {
           if (hit.path[0] !== '_marker' || hit.path[1] !== 'hpChange') return
           for (const k of holders)

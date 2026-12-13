@@ -1,10 +1,25 @@
 import type { CharacterKey } from '@genshin-optimizer/gi/consts'
 import type { TeamOptAttack } from '@genshin-optimizer/gi/db'
 import type { InputPremodKey } from '@genshin-optimizer/gi/wr-types'
+import {
+  type BuffRef,
+  collectBuffRefs,
+  extendHitlagEnd,
+  indexedAttackStates,
+  refKey,
+  windowsValue,
+} from './attackStates'
 import { GEAR_KEYS } from './gearEffects'
 import { ownerSnapshots } from './ownerSnapshots'
 import type { SimulationResult } from './simulationTypes'
 import type { SimBuffOwner, SimBuffWindow, SimHit } from './types'
+
+export {
+  extendHitlagEnd,
+  type HitlagEnd,
+  refKey,
+  windowsValue,
+} from './attackStates'
 
 /**
  * States a snapshotted attack takes at its hit, by the stat they give: the enemy's aura (Cryo
@@ -136,83 +151,15 @@ export const sameRef = (
   b: { owner: string; path: string[] }
 ) => a.owner === b.owner && a.path.join('.') === b.path.join('.')
 
-/** A buff's key: its owner and path (`sameRef` as one string) */
-export const refKey = (a: { owner: string; path: string[] }) =>
-  `${a.owner}|${a.path.join('.')}`
-
-/** A hitlag window's end so far, and the enemy's pause read last (`extendHitlagEnd`) */
-export type HitlagEnd = { end: number; enemyPauseEnd: number }
-
-/**
- * A hitlag window's end for a character: lengthened by the pauses in it, read in order from the
- * `from`th (the character's own, or the enemy's for an enemy window). Updates `at` and returns it
- */
-export function extendHitlagEnd(
-  window: SimBuffWindow,
-  character: CharacterKey,
-  pauses: readonly Pick<
-    SimHit,
-    'characterKey' | 't' | 'animationPause' | 'enemyAnimationPause'
-  >[],
-  from: number,
-  at: HitlagEnd
-) {
-  for (let i = from; i < pauses.length; i++) {
-    const pause = pauses[i]
-    if (
-      (window.hitlag === 'enemy' || pause.characterKey === character) &&
-      pause.t >= window.start &&
-      pause.t < at.end
-    ) {
-      if (window.hitlag === 'enemy') {
-        const next =
-          pause.t + (pause.enemyAnimationPause ?? pause.animationPause ?? 0)
-        at.end += Math.max(0, next - Math.max(pause.t, at.enemyPauseEnd))
-        at.enemyPauseEnd = Math.max(at.enemyPauseEnd, next)
-      } else at.end += pause.animationPause ?? 0
-    }
-  }
-  return at
-}
-
-/** A buff's state from its windows on at a moment ('' when none is) */
-export function windowsValue(path: string[], on: SimBuffWindow[]) {
-  if (!on.length) return ''
-  // stacking windows (e.g. Columbina's A1, one per Gravity Interference): the count
-  if (
-    on.every((w) => w.value === '1') &&
-    (path[1]?.toLowerCase().includes('stack') ||
-      on.some((w) => w.max !== undefined))
-  )
-    return `${Math.min(Math.max(...on.map((w) => w.max ?? 3)), on.length)}`
-  return on.reduce((latest, w) => (w.start >= latest.start ? w : latest)).value
-}
-
-/** Append every modelled buff ref in `sim` not already in `known` (in simulation order). */
-function collectBuffRefs(
-  sim: SimulationResult,
-  refs: { owner: SimBuffOwner; path: string[] }[],
-  known: Set<string>
-) {
-  const add = (b: { owner: SimBuffOwner; path: string[] }) => {
-    if (b.path[1]?.startsWith('_')) return
-    const key = refKey(b)
-    if (known.has(key)) return
-    known.add(key)
-    refs.push({ owner: b.owner, path: b.path })
-  }
-  for (const b of sim.simOnlyBuffs ?? []) add(b)
-  for (const b of sim.buffWindows) add(b)
-  for (const b of sim.countedBuffs) add(b)
-  for (const h of sim.hits) for (const b of h.states ?? []) add(b)
-}
+type Current = (owner: SimBuffOwner, path: string[]) => string | undefined
 
 /** Every buff the simulation decides, and its state at each hit ('' when off) */
 function buffStates(
   sim: SimulationResult,
-  declared: { owner: SimBuffOwner; path: string[] }[] = [],
+  declared: BuffRef[] = [],
   /** The members' own states (`SimBuffWindow.offOnly` buffs count only where one is saved) */
-  current?: (owner: SimBuffOwner, path: string[]) => string | undefined
+  current?: Current,
+  indexed = false
 ) {
   const pauses =
     sim.hitlagEvents ??
@@ -232,9 +179,9 @@ function buffStates(
     return end
   }
   // (every lookup by a buff's key, made once: a rotation has thousands of hits and windows)
-  const refs = [...declared]
-  const known = new Set(declared.map(refKey))
-  collectBuffRefs(sim, refs, known)
+  // The indexed reader already has the complete union, including refs unique to other samples.
+  const refs = indexed ? declared : [...declared]
+  if (!indexed) collectBuffRefs(sim, refs, new Set(declared.map(refKey)))
   const keys = refs.map(refKey)
   /** Each buff's entries, in the simulation's order */
   const byKey = <T extends { owner: string; path: string[] }>(list: T[]) => {
@@ -266,7 +213,7 @@ function buffStates(
         late.add(refKey(w))
     return late
   }
-  const stateAt = (hit: SimHit, index: number) => {
+  const scan = (hit: SimHit, index: number) => {
     // (the hit's own states by buff; the first one for a buff, as `find` took it)
     let snapshots: Map<string, string> | undefined
     if (hit.states?.length) {
@@ -294,6 +241,9 @@ function buffStates(
       return windowsValue(ref.path, on)
     })
   }
+  const stateAt = indexed
+    ? indexedAttackStates(refs, keys, blank, windowsOf, countedOf, endAt)
+    : scan
   const givenSnapshots = ownerSnapshots({
     windows: sim.buffWindows,
     refs,
@@ -407,10 +357,10 @@ const mergeKey = (member: string, attack: TeamOptAttack) =>
  */
 function mergedSamples(
   samples: NonNullable<SimulationResult['samples']>,
-  current: Parameters<typeof rotationAttacks>[1],
-  declared: { owner: SimBuffOwner; path: string[] }[],
+  current: Current | undefined,
+  declared: BuffRef[],
   explicitGear: boolean,
-  hitAttacks?: HitAttacks
+  { hitAttacks, indexed }: { hitAttacks?: HitAttacks; indexed?: boolean } = {}
 ): Partial<Record<CharacterKey, TeamOptAttack[]>> {
   // A buff that exists only in one sample must still be explicitly off in
   // the others, including when the saved loadout/default has it enabled.
@@ -424,7 +374,13 @@ function mergedSamples(
   const hitKeys: [SimHit, string][] = []
   for (const { probability, result } of samples) {
     const own: HitAttacks | undefined = hitAttacks && new Map()
-    const attacks = rotationAttacks(result, current, refs, own, explicitGear)
+    const attacks =
+      indexed && !result.samples
+        ? attacksForSample(result, current, refs, explicitGear, {
+            indexed,
+            hitAttacks: own,
+          })
+        : rotationAttacks(result, current, refs, own, explicitGear)
     for (const [member, list] of Object.entries(attacks))
       for (const attack of list) {
         const group = groups.get(mergeKey(member, attack))
@@ -465,9 +421,24 @@ export function sampledAttacks(
 ) {
   const hitAttacks: HitAttacks = new Map()
   const attacks = sim.samples
-    ? mergedSamples(sim.samples, current, [], explicitGear, hitAttacks)
+    ? mergedSamples(sim.samples, current, [], explicitGear, { hitAttacks })
     : rotationAttacks(sim, current, [], hitAttacks, explicitGear)
   return { attacks, hitAttacks }
+}
+
+/** KQM reads completed samples with fixed defaults and no live hit callbacks. */
+export function replayAttacks(
+  sim: SimulationResult,
+  current: Current,
+  explicitGear: boolean
+) {
+  if (sim.samples)
+    return mergedSamples(sim.samples, current, [], explicitGear, {
+      indexed: true,
+    })
+  const refs: BuffRef[] = []
+  collectBuffRefs(sim, refs, new Set())
+  return attacksForSample(sim, current, refs, explicitGear, { indexed: true })
 }
 
 /**
@@ -481,13 +452,13 @@ export function rotationAttacks(
    * The member's own state of a conditional (its loadout's): an attack only carries the buffs
    * whose state differs from it (on when it is off, off when it is on)
    */
-  current?: (owner: SimBuffOwner, path: string[]) => string | undefined,
-  declared: { owner: SimBuffOwner; path: string[] }[] = [],
+  current?: Current,
+  declared: BuffRef[] = [],
   /**
    * Filled with each hit's attack (its member's attack at `index`), for a simulation without
    * samples: what a timeline reads a hit's damage from
    */
-  hitAttacks?: Map<SimHit, { characterKey: CharacterKey; index: number }>,
+  hitAttacks?: HitAttacks,
   /** Keep simulated gear states independent of defaults derived from the attack list. */
   explicitGear = false,
   /** Zero-damage hits (`damage: false`) get attacks too (their CRIT: Favonius), unless sampled */
@@ -495,8 +466,25 @@ export function rotationAttacks(
 ): Partial<Record<CharacterKey, TeamOptAttack[]>> {
   if (sim.samples)
     return mergedSamples(sim.samples, current, declared, explicitGear)
+  return attacksForSample(sim, current, declared, explicitGear, {
+    hitAttacks,
+    noDamage,
+  })
+}
+
+function attacksForSample(
+  sim: SimulationResult,
+  current: Current | undefined,
+  declared: BuffRef[],
+  explicitGear: boolean,
+  {
+    hitAttacks,
+    noDamage,
+    indexed,
+  }: { hitAttacks?: HitAttacks; noDamage?: boolean; indexed?: boolean }
+) {
   const { refs, keys, stateAt, valuesFrom, lateAt, offOnly, givenSnapshots } =
-    buffStates(sim, declared, current)
+    buffStates(sim, declared, current, indexed)
   const groups = new Map<
     string,
     {

@@ -14,6 +14,7 @@ import {
   reactionDamageEffects,
   reactionEffects,
 } from './gear/hitEffects'
+import { type ContextAt, replayHits } from './gear/replayHits'
 import { shieldedAt, swapEffects, takeShards } from './gear/swapEffects'
 import type { RotationAction } from './parse'
 import { isSacrificialWeapon } from './sacrificial'
@@ -54,6 +55,7 @@ export function rotationWeaponKey(gear?: SimGear) {
 }
 
 export interface GearEffects {
+  replayHits(ctxAt: ContextAt): (hit: SimHit) => void
   /** Every hit and reaction marker that lands, in time order */
   onHit(ctx: SimContext, hit: SimHit): void
   /**
@@ -107,6 +109,7 @@ export function gearEffects(
 ): GearEffects {
   const g = gearState(params)
   return {
+    replayHits: (ctxAt) => replayHits(g, ctxAt),
     onHit(ctx, hit) {
       g.weapons.onHit(ctx, hit)
       if (hit.path[0] === '_marker' && hit.path[1] === 'shield') {

@@ -3,6 +3,11 @@
 Newest first. One line per change: `- <local time with offset> · <commit> · <scope>: <summary>`.
 See AGENTS.md for the rules.
 
+- 2026-12-13 00:51 -05:00 · pending · sim: Preselect KQM gear and kit listeners and reuse artifact set counts per simulation (Skirk Full gear dispatch excluding context reads about 240 to 179 ms, overall 11.59 to 11.04 s, one instrumented run each).
+- 2026-12-13 00:37 -05:00 · pending · sim: Bind internal KQM callback methods on demand while retaining enumerable action contexts (Skirk Full context processing 1.45 to 0.59 s, overall 16.74 to 15.51 s, one instrumented run each).
+- 2026-12-12 23:54 -05:00 · pending · sim: Skip per-frame display gauges in internal KQM replays (Skirk Full meter sampling 517 to 0 ms, overall 15.22 to 12.03 s, one instrumented run each).
+- 2026-12-12 20:04 -05:00 · pending · sim: Index completed KQM sample buff windows for counted attacks and reuse the ordered sample union of buff references.
+- 2026-12-12 19:50 -05:00 · pending · sim: Reuse frozen KQM contexts and read only observed sheets for stat cache probes (Skirk Full replay 11.21 to 7.37 s, overall 17.22 to 13.25 s, one sample each).
 - 2026-12-12 18:50 -05:00 · pending · optimizers/character: Run KQMS screening, refinement, exact branch-and-bound and exhaustive allocation in Rust with the shared Wasm scorer.
 - 2026-12-12 18:35 -05:00 · pending · optimizers/character: Run budgeted non-monotone KQM enumeration and scoring in Wasm for uniform and mixed rarities, including Custom line splits and roll limits.
 - 2026-12-12 18:10 -05:00 · pending · optimizers/character: Run fixed-line KQM mixed-rarity exact branch-and-bound and ER frontier probes with the shared Wasm scorer.

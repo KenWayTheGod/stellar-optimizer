@@ -39,6 +39,7 @@ export {
   lastRotation,
   momentSnapshots,
   REACTION_NAMES,
+  replayAttacks,
   rotationAttacks,
   rotationBuffDefaults,
   sampledAttacks,
