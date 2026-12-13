@@ -6,9 +6,14 @@ import type {
   RotationTimingSettings,
   SimBuffOwner,
 } from '@genshin-optimizer/engine/sim'
-import { GEAR_KEYS, isSacrificialWeapon } from '@genshin-optimizer/engine/sim'
+import {
+  GEAR_KEYS,
+  isSacrificialWeapon,
+  needsRotationCalculation,
+} from '@genshin-optimizer/engine/sim'
 import type { GenderKey } from '@genshin-optimizer/gi/consts'
 import type { ArtCharDatabase, TeamOpt } from '@genshin-optimizer/gi/db'
+import { kqmReplayCalculation } from './kqmReplayCalculation'
 import type { TeamOptMember } from './members'
 import {
   tabEnemyFreezeImmune,
@@ -125,7 +130,12 @@ export function writtenKqmReplay({
       ...common,
       team: { members: keys, constellations, elements, gear },
       calculation: overrides,
-      calculate,
+      // One fixed build during the synchronous play, including the separate
+      // energy runs. An external onPlay can change inputs between those runs.
+      calculate:
+        !calculate && !onPlay && needsRotationCalculation(keys, gear)
+          ? kqmReplayCalculation(database, teamId, gender, overrides)
+          : calculate,
       current,
       repeats: KQM_REPEATS,
       keep: 'last2' as const,
@@ -134,6 +144,9 @@ export function writtenKqmReplay({
       innateAura,
       // (two rotations kept: fewer samples, as much as the writer's one rotation of 64)
       samples: 32,
+      indexAttackBuffs: !calculate && !onPlay,
+      reuseContexts: !calculate && !onPlay,
+      skipMeterSampling: !calculate && !onPlay,
       reuseResetSamples: !calculate && !onPlay,
     }
     const { played, play } = simulateWrittenWithPlay(playArgs)

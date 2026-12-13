@@ -175,6 +175,20 @@ export type CharacterOverride = Partial<
 export function getTeamDataWith(
   database: ArtCharDatabase,
   teamId: string,
+  overrides: TeamDataOverrides
+): Partial<Record<CharacterKey, Data[]>> | undefined {
+  return buildTeamData(database, teamId, overrides)
+}
+
+type Switches = Record<string, Record<string, string> | undefined>
+type ReplayInputs = {
+  bases: Map<TeamOptBuffOwner, Switches>
+  multipleSources: boolean
+}
+
+function buildTeamData(
+  database: ArtCharDatabase,
+  teamId: string,
   {
     arts = {},
     excluded = [],
@@ -190,7 +204,8 @@ export function getTeamDataWith(
     ownKit = true,
     teamConditional: teamSwitches,
     enemy,
-  }: TeamDataOverrides
+  }: TeamDataOverrides,
+  replay?: ReplayInputs
 ): Partial<Record<CharacterKey, Data[]>> | undefined {
   const team = database.teams.get(teamId)
   if (!team) return undefined
@@ -201,6 +216,7 @@ export function getTeamDataWith(
       ? teamRuleConditionals(database, teamId, team.teamOpt?.attacks ?? {})
       : {})
   const enemyOverride = { ...(enemy ?? team.enemyOverride), ...enemyExtra }
+  replay?.bases.set('team', teamSwitches ?? team.conditional)
   const teamConditional = withoutPaths(
     withValues(
       teamSwitches ?? team.conditional,
@@ -237,15 +253,16 @@ export function getTeamDataWith(
         : (Object.values(
             database.teams.getLoadoutArtifacts(loadoutDatum)
           ).filter(notEmpty) as ICachedArtifact[]))
+    const base = withOverrides(
+      mergeConditionals(
+        extraConditionals[characterKey],
+        ownConditionalOf(conditional, ownBuild, ownKit)
+      ),
+      conditionalOverrides[characterKey]
+    )
     const ownConditional = withoutPaths(
       withValues(
-        withOverrides(
-          mergeConditionals(
-            extraConditionals[characterKey],
-            ownConditionalOf(conditional, ownBuild, ownKit)
-          ),
-          conditionalOverrides[characterKey]
-        ),
+        base,
         states.filter((s) => s.owner === characterKey)
       ),
       excluded.filter((e) => e.owner === characterKey).map((e) => e.path)
@@ -275,9 +292,69 @@ export function getTeamDataWith(
       weapons[characterKey] ?? database.teams.getLoadoutWeapon(loadoutDatum),
       memberArts
     )
-    if (sheetData) teamData[characterKey] = sheetData
+    if (!sheetData) continue
+    teamData[characterKey] = sheetData
+    if (replay) {
+      replay.bases.set(characterKey, base)
+      // Only the character input can be rebound directly. Other layers need mergeData.
+      const index = Array.isArray(memberArts) ? memberArts.length : 1
+      if (sheetData.some((d, i) => i !== index && d.conditional))
+        replay.multipleSources = true
+    }
   }
   return teamData
+}
+
+/** Fixed inputs for one synchronous KQM candidate, before timeline states and exclusions. */
+export function replayTeamData(
+  database: ArtCharDatabase,
+  teamId: string,
+  overrides: TeamDataOverrides
+) {
+  const inputs: ReplayInputs = { bases: new Map(), multipleSources: false }
+  const team = buildTeamData(
+    database,
+    teamId,
+    { ...overrides, states: [], excluded: [] },
+    inputs
+  )
+  if (!team || inputs.multipleSources) return undefined
+  const excluded = overrides.excluded ?? []
+  function resolve(
+    owner: TeamOptBuffOwner,
+    sheet: string,
+    states: NonNullable<TeamDataOverrides['states']>
+  ) {
+    const base = inputs.bases.get(owner)![sheet]
+    const applies = (s: BuffRef) => s.owner === owner && s.path[0] === sheet
+    const values = states.filter(applies)
+    const off = excluded.filter(applies)
+    if (!values.length && !off.length) return base
+    const selected: Switches = base ? { [sheet]: base } : {}
+    return withoutPaths(
+      withValues(selected, values),
+      off.map((e) => e.path)
+    )[sheet]
+  }
+  function conditionalSheet(
+    member: CharacterKey,
+    sheet: string,
+    states: NonNullable<TeamDataOverrides['states']>
+  ) {
+    // Even an empty team sheet masks the entire member sheet.
+    const values =
+      resolve('team', sheet, states) ?? resolve(member, sheet, states)
+    if (!values) return undefined
+    const result: Data = {}
+    crawlObject(
+      values,
+      ['conditional', sheet],
+      (x) => typeof x === 'string',
+      (value: string, keys) => layeredAssignment(result, keys, constant(value))
+    )
+    return result.conditional?.[sheet]
+  }
+  return { team, conditionalSheet }
 }
 
 /** A buff context: the conditionals in another state (`states`), and the ones that are off */

@@ -2,6 +2,8 @@ import type { CharacterKey } from '@genshin-optimizer/gi/consts'
 import { initTeamOpt } from '@genshin-optimizer/gi/db'
 import { describe, expect, it } from 'vitest'
 import { writtenKqmReplay } from '../../kqmReplay'
+import { kqmReplayCalculation } from '../../kqmReplayCalculation'
+import { rotationCalculation } from '../../rotationCalculation'
 import { simulateWritten, simulateWrittenWithPlay } from '../../writtenRotation'
 import {
   data,
@@ -13,6 +15,90 @@ import {
 } from './writtenPlayCompare'
 
 describe('a written rotation played once for its damage and its energy', () => {
+  it('rebinds teammate buffs and distinguishes missing and disabled switches', () => {
+    const { database, teamId, gender } = playArgs(
+      ['Furina', 'Skirk'],
+      'Furina Q -> Skirk E',
+      'kqm'
+    )
+    const overrides = {
+      ownBuild: false,
+      conditionalOverrides: { Furina: { Furina: { burstFanfare: '100' } } },
+    }
+    const fast = kqmReplayCalculation(database, teamId, gender, overrides)
+    const reference = rotationCalculation(database, teamId, gender, overrides)
+    const results = new Set<number | undefined>()
+    let probes = 0
+    for (const active of ['Furina', 'Skirk', 'Furina'] as const)
+      for (const value of [undefined, '', '300', '100', '', undefined]) {
+        const states =
+          value === undefined
+            ? []
+            : [
+                {
+                  owner: 'Furina' as const,
+                  path: ['Furina', 'burstFanfare'],
+                  value,
+                },
+              ]
+        const path = ['total', 'incHeal_']
+        const result = fast.fromSnapshot!(
+          'Skirk',
+          path,
+          active,
+          0,
+          (_, member, sheets) => {
+            expect(member).toBe('Skirk')
+            if (!sheets) return states
+            probes++
+            return states.filter((s) => sheets.has(s.path[0]))
+          }
+        )
+        expect(result).toBe(reference('Skirk', path, states, active))
+        expect(fast('Skirk', path, states, active)).toBe(result)
+        results.add(result)
+      }
+    expect(probes).toBeGreaterThan(0)
+    expect(results.size).toBe(3)
+  })
+
+  it('resolves ordered replay states before exclusions and whole-sheet team masking', () => {
+    const { database, teamId, gender } = playArgs(
+      ['Furina', 'Skirk'],
+      'Furina Q -> Skirk E',
+      'kqm'
+    )
+    const path = ['Furina', 'burstFanfare']
+    const own = (value: string) => ({ owner: 'Furina' as const, path, value })
+    const team = (value: string) => ({ owner: 'team' as const, path, value })
+    const overrides = {
+      ownBuild: false,
+      conditionalOverrides: { Furina: { Furina: { burstFanfare: '100' } } },
+      excluded: [{ owner: 'team' as const, path: ['Furina', 'other'] }],
+    }
+    const fast = kqmReplayCalculation(database, teamId, gender, overrides)
+    const reference = rotationCalculation(database, teamId, gender, overrides)
+    const stat = ['total', 'incHeal_']
+    const values = [
+      [],
+      [own('300'), own('avg')],
+      [own('300'), own('')],
+      [own(''), own('300')],
+      [team('300'), team('')],
+      [team('')],
+      [{ ...team('on'), path: ['Furina', 'other'] }],
+      [own(''), team('300')],
+      [own('avg')],
+    ].map((states) => {
+      const actual = fast('Skirk', stat, states, 'Furina')
+      expect(actual).toBe(reference('Skirk', stat, states, 'Furina'))
+      return actual
+    })
+    const [base, full, off] = values
+    expect(new Set([base, full, off]).size).toBe(3)
+    expect(values).toEqual([base, full, off, full, off, base, off, full, base])
+  })
+
   it('is checked here on kits that need their own samples and kits that do not', () => {
     const kinds = new Set(FAST_PLAY_CASES.map(([, , t]) => needsOwnSamples(t)))
     expect([...kinds].sort()).toEqual([false, true])

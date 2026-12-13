@@ -21,6 +21,7 @@ import {
   type RotationMember,
   type RotationStep,
   type RotationTimingSettings,
+  replayAttacks,
   rotationAttacks,
   rotationSamples,
   type SimBuffOwner,
@@ -289,6 +290,9 @@ function prepareWritten({
   withoutBursts,
   startingEmpty,
   timelineOnly,
+  indexAttackBuffs,
+  reuseContexts,
+  skipMeterSampling,
   reuseResetSamples,
   sacrificial = true,
   energyWaits,
@@ -303,6 +307,9 @@ function prepareWritten({
   startingEmpty?: 'first' | 'checks'
   /** Only shown on a timeline: no attacks worked out */
   timelineOnly?: boolean
+  indexAttackBuffs?: boolean
+  reuseContexts?: boolean
+  skipMeterSampling?: boolean
   /** The caller reads shared samples without mutating them. */
   reuseResetSamples?: boolean
   /** Replay with Composed disabled for an ER target that does not rely on resets. */
@@ -475,6 +482,8 @@ function prepareWritten({
     skipOptionalBursts:
       startingEmpty === 'checks' && first ? 'opener' : !!startingEmpty,
     auraTimeline,
+    reuseContexts,
+    skipMeterSampling,
     reuseResetSamples,
     sacrificial,
     ...(energyWaits && { energyWaits }),
@@ -512,8 +521,12 @@ function prepareWritten({
       teamId,
       members,
     })
-    const attacksOf = () =>
-      timelineOnly ? {} : rotationAttacks(sim, own, [], undefined, explicitGear)
+    const attacksOf = () => {
+      if (timelineOnly) return {}
+      return indexAttackBuffs
+        ? replayAttacks(sim, own, explicitGear)
+        : rotationAttacks(sim, own, [], undefined, explicitGear)
+    }
     /** The written rotations the play counts (the steady pace's, or the first few) */
     const countedRotations =
       fromStart ?? (countCopies && nth ? paceCounted : STEADY_COUNTED * loops)
